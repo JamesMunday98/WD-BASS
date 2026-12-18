@@ -5,14 +5,13 @@ from load_All_Models import load_models
 from schwimmbad import MPIPool
 warnings.filterwarnings('ignore')
 import astropy.units as u
-from astropy.convolution import Gaussian1DKernel#, convolve
 from numba import njit
 import numpy as np
 from numpy import interp, polyfit
 from numpy import amin as npamin, amax as npamax, unique as npunique, argwhere as npargwhere, loadtxt as nploadtxt, linspace as nplinspace, pi as np_pi, inf as np_inf, sin as np_sin, square as np_square, sqrt as npsqrt, mean as npmean
 from dust_extinction.parameter_averages import G23
 ext = G23(Rv=3.1)
-from scipy.ndimage import convolve1d
+#from scipy.ndimage import convolve1d
 from scipy.ndimage import correlate1d
 minus_npinf = -np.inf
 
@@ -22,55 +21,199 @@ try:  sys_arg2 = sys_args[2]
 except: None
 arg1_is_photometry_only = sys_arg1 == "photometry_only"
 
+
 if sys_arg1=="ATM" or arg1_is_photometry_only:
     from mpi4py.MPI import COMM_WORLD
     comm = COMM_WORLD
     rank = comm.Get_rank()
 else: rank=1
 
-with open('example_Config_sgl.yaml') as file:
-    config_info = yaml.safe_load(file)
+
+try:
+    with open('example_Config_sgl.yaml') as file:
+        config_info = yaml.safe_load(file)
+    is_config_info_given = True
+except:
+    if arg1_is_photometry_only:
+        try: 
+            first_line = open("photometry.dat").readline()
+            first_line_split = first_line.split("    ")
+            
+            name=first_line_split[0]
+            RA=float(first_line_split[1])
+            Dec=float(first_line_split[2])
+            reddening_Ebv=float(first_line_split[3].replace("meanAV=",""))/3.1
+            plax=float(first_line_split[4].replace("parallax=",""))
+            plax_unc=float(first_line_split[5].replace("parallax_err=",""))
+            _Gmag = first_line_split[6].replace("G_DR4_corr_AB=","")
+            _BPmag = first_line_split[7].replace("BP_DR4_corr_AB=","")
+            _RPmag = first_line_split[8].replace("RP_DR4_corr_AB=","")
+            GaiaDR4_G_Absmag =float(_Gmag.split("pm")[0])
+            GaiaDR4_G_Absmag_err =float(_Gmag.split("pm")[1])
+            GaiaDR4_BP_Absmag =float(_BPmag.split("pm")[0])
+            GaiaDR4_BP_Absmag_err =float(_BPmag.split("pm")[1])
+            GaiaDR4_RP_Absmag =float(_RPmag.split("pm")[0])
+            GaiaDR4_RP_Absmag_err =float(_RPmag.split("pm")[1])
+            
+            
+            is_config_info_given = False
+            fit_phot_SED = True
+            starType1="DA"
+            expected_Gmag=18
+            nwalkers, burnin, nsteps = 100, 100, 100
+            plot_corner=True
+            forced_Scaling="WD"
+            forced_teff1, forced_logg1, forced_HoverHe1 = 0, 0, 0
+            p0T1=[5000,20000]
+            p0logg1=[7,9]
+            if "WDJ002434.69+041311.50" in os.getcwd():
+                p0T1=[5500,8000]
+                p0logg1=[7.5,9]
+            elif "WDJ004025.89+305718.20" in os.getcwd():
+                p0T1=[10000,20000]
+            elif "WDJ020835.48-372232.67" in os.getcwd():
+                p0T1=[5000,12000]
+            elif "WDJ020915.51+380425.92" in os.getcwd():
+                p0T1=[12000,18000]
+                p0logg1=[7.5,8.5]
+            elif "WDJ021959.94+034237.27" in os.getcwd():
+                p0T1=[10000,20000]
+            elif "WDJ023108.93-634609.34" in os.getcwd():
+                p0T1=[5000,15000]
+            elif "WDJ060042.75-293041.36" in os.getcwd():
+                p0T1=[5000,11000]
+                p0logg1=[7.3,9]
+            elif "WDJ062716.80+042434.55" in os.getcwd():
+                p0T1=[10000,20000]
+            elif "WDJ065911.55+623902.35" in os.getcwd():
+                p0T1=[7500,15000]
+                p0logg1=[7,8.5]
+            elif "WDJ075526.83-065359.18" in os.getcwd():
+                p0T1=[6000,11000]
+                p0logg1=[7,8.25]
+            elif "WDJ083938.29-525145.90" in os.getcwd():
+                p0T1=[5250,10000]
+            elif "WDJ103912.88+173913.08" in os.getcwd():
+                p0T1=[5000,9000]
+                p0logg1=[7,8.5]
+            elif "WDJ110134.70-401502.48" in os.getcwd():
+                p0T1=[8000,16000]
+                p0logg1=[7,8.5]
+            elif "WDJ113841.85-241423.43" in os.getcwd():
+                p0T1=[12000,18000]
+                p0logg1=[7.5,9]
+            elif "WDJ121754.98+040321.35" in os.getcwd():
+                p0T1=[4750,6500]
+                p0logg1=[7,8.25]
+            elif "WDJ122903.78-555557.40" in os.getcwd():
+                p0T1=[5000,11000]
+                p0logg1=[7.5,9]
+            elif "WDJ161239.12+091548.77" in os.getcwd():
+                p0T1=[20500,28000]
+                p0logg1=[7.5,8.4]
+            elif "WDJ181519.65+302306.75" in os.getcwd():
+                p0T1=[7000,11000]
+                p0logg1=[7,8.4]
+            elif "WDJ185807.80-701322.31" in os.getcwd():
+                p0T1=[6500,11000]
+                p0logg1=[7,8]
+            elif "WDJ210552.18-471822.94" in os.getcwd():
+                p0T1=[5000,20000]
+                p0logg1=[7,9]
+            elif "WDJ234817.90+164717.14" in os.getcwd():
+                p0T1=[14000,21000]
+                p0logg1=[7,8]
+            elif "WDJ235717.94+394738.61" in os.getcwd():
+                p0T1=[5000,8000]
+                p0logg1=[7.75,8.75]
+            elif "WDJ161520.88-641426.62" in os.getcwd():
+                p0T1=[5000,12000]
+                p0logg1=[7.5,9]
+            elif "WDJ183527.59+100717.01" in os.getcwd():
+                p0T1=[7000,11000]
+                p0logg1=[7.8,9]
+            elif "WDJ081902.05+355935.11" in os.getcwd():
+                p0T1=[5000,15000]
+            elif "WDJ202107.06-404225.35" in os.getcwd():
+                p0T1=[5000,10000]
+            elif "None" in os.getcwd():
+                p0T1=[4500,7000]
+            
+            
+            use_forced_orbit=False
+            force_CO_MTR=False
+            plot_fancy=True
+            plot_burnin=False
+        except: raise ValueError("No example_Config_sgl.yaml  or  photometry.dat  given")
 
 speed_of_light = 2.99792458E5
 
-spectra_source_type = config_info["spectra_source_type"]
-if spectra_source_type!="wl_flux_fluxerr" and spectra_source_type!="Xshooter": raise ValueError("spectra_source_type is not recognised in the config file")
-input_files = np.asarray(config_info["spectraHa"])
-reference_wl = np.asarray(config_info["refwave"])
-modelHa = np.asarray(config_info["modelHa"])
-normaliseHa_all = np.asarray(config_info["normaliseHa"])
-cut_Ha_all = np.asarray(config_info["cut_Ha_max"])
-resolutions = np.asarray(config_info["resolutions"])
-#resolutions*=2;   print("WARNING WARNING resolution doubled")
-share_rv = np.asarray(config_info["share_rv"])
-starType1 = config_info["starType"][0]
-if starType1=="DBA": from scipy.interpolate import griddata
-RV_boundaries1 = np.asarray(config_info["RV_boundaries1"])
-HJD_values = np.asarray(config_info["HJD_Values"])
-forced_teff1 = np.asarray(config_info["forced_teff"])
-forced_logg1 = np.asarray(config_info["forced_logg"])
-forced_HoverHe1 = np.asarray(config_info["forced_HoverHe"])
-plot_corner=config_info["plot_corner"]
-plot_fancy=False
+if is_config_info_given:
+    spectra_source_type = config_info["spectra_source_type"]
+    if spectra_source_type!="wl_flux_fluxerr" and spectra_source_type!="Xshooter": raise ValueError("spectra_source_type is not recognised in the config file")
+    input_files = np.asarray(config_info["spectraHa"])
+    reference_wl = np.asarray(config_info["refwave"])
+    modelHa = np.asarray(config_info["modelHa"])
+    normaliseHa_all = np.asarray(config_info["normaliseHa"])
+    cut_Ha_all = np.asarray(config_info["cut_Ha_max"])
+    resolutions = np.asarray(config_info["resolutions"])
+    #resolutions*=2;   print("WARNING WARNING resolution doubled")
+    share_rv = np.asarray(config_info["share_rv"])
+    starType1 = config_info["starType"][0]
+    if starType1=="DBA": from scipy.interpolate import griddata
+    RV_boundaries1 = np.asarray(config_info["RV_boundaries1"])
+    HJD_values = np.asarray(config_info["HJD_Values"])
+    forced_teff1 = np.asarray(config_info["forced_teff"])
+    forced_logg1 = np.asarray(config_info["forced_logg"])
+    forced_HoverHe1 = np.asarray(config_info["forced_HoverHe"])
+    plot_corner=config_info["plot_corner"]
+    plot_fancy=False
 
 
-forced_Scaling=config_info["forced_scaling"][0]
-if forced_Scaling!=False and (forced_Scaling!="WD" and forced_Scaling!="sd" and forced_Scaling!="ELM"): forced_Scaling=float(forced_Scaling)
-forced_ephemeris=np.asarray(config_info["forced_ephemeris"]) # expects False or [T0, P0]
-if forced_ephemeris[0]==False:  forced_ephemeris=forced_ephemeris[0];  forced_T0=None;  forced_P0=None
-else: forced_T0=float(forced_ephemeris[0]);  forced_P0=float(forced_ephemeris[1])
-if forced_ephemeris!=False:
-    forced_K1=config_info["forced_K1"][0]
-    if not forced_K1==False and not forced_K1=="Fit":  forced_K1=float(forced_K1)
-    p0K1 = np.array(config_info["K1_boundaries"], dtype=float)
-    forced_Vgamma1=config_info["forced_Vgamma1"][0]
-    if not forced_Vgamma1=="Fit":  forced_Vgamma1=float(forced_Vgamma1)
-    p0Vgamma1 = np.array(config_info["Vgamma1_boundaries"], dtype=float)
-else:
-    forced_K1, forced_Vgamma1 = False, False
-    p0K1, p0Vgamma1 = [-300,300], [-100,100]
-plot_fit=np.asarray(config_info["plot_fit"])
-fit_phot_SED=bool(config_info["fit_phot_SED"])
+    forced_Scaling=config_info["forced_scaling"][0]
+    if forced_Scaling!=False and (forced_Scaling!="WD" and forced_Scaling!="sd" and forced_Scaling!="ELM"): forced_Scaling=float(forced_Scaling)
+    forced_ephemeris=np.asarray(config_info["forced_ephemeris"]) # expects False or [T0, P0]
+    if forced_ephemeris[0]==False:  forced_ephemeris=forced_ephemeris[0];  forced_T0=None;  forced_P0=None
+    else: forced_T0=float(forced_ephemeris[0]);  forced_P0=float(forced_ephemeris[1])
+    if forced_ephemeris!=False:
+        forced_K1=config_info["forced_K1"][0]
+        if not forced_K1==False and not forced_K1=="Fit":  forced_K1=float(forced_K1)
+        p0K1 = np.array(config_info["K1_boundaries"], dtype=float)
+        forced_Vgamma1=config_info["forced_Vgamma1"][0]
+        if not forced_Vgamma1=="Fit":  forced_Vgamma1=float(forced_Vgamma1)
+        p0Vgamma1 = np.array(config_info["Vgamma1_boundaries"], dtype=float)
+    else:
+        forced_K1, forced_Vgamma1 = False, False
+        p0K1, p0Vgamma1 = [-300,300], [-100,100]
+    plot_fit=np.asarray(config_info["plot_fit"])
+    fit_phot_SED=bool(config_info["fit_phot_SED"])
+
+
+    RA=config_info["RA"]
+    Dec=config_info["Dec"]
+    try: high_RV_amp=bool(config_info["high_RV_amp"])
+    except: high_RV_amp=False
+    try: force_CO_MTR=bool(config_info["force_CO_MTR"])
+    except: force_CO_MTR=False
+    
+    
+    
+    try:  reddening_Ebv=float(config_info["reddening_Ebv"])
+    except: 
+        if os.environ['WD_BASS_INSTALL_DIR'] == "/home/james/python_scripts_path/dwd_fit_package/" and config_info["reddening_Ebv"]=="XX": reddening_Ebv=0
+        reddening_Ebv=config_info["reddening_Ebv"]
+
+    expected_Gmag=config_info["expected_Gmag"]
+    nwalkers=config_info["nwalkers"]
+    burnin=config_info["nburnin"]
+    nsteps=config_info["nsteps"]
+    
+    
+
+    if config_info["plot_phot_spectrum"]==False and plot_fit[0]==False:
+	    import matplotlib
+	    #matplotlib.use("Agg")  # non-interactive backend for speed
+import matplotlib.pyplot as plt
 
 
 
@@ -81,17 +224,8 @@ if fit_phot_SED:
     except: ignore_absolute_flux_phot=False
 if arg1_is_photometry_only and not fit_phot_SED:
     raise ValueError("Must set 'fit_phot_SED: True' in yaml file")
-RA=config_info["RA"]
-Dec=config_info["Dec"]
-try: high_RV_amp=bool(config_info["high_RV_amp"])
-except: high_RV_amp=False
-try: force_CO_MTR=bool(config_info["force_CO_MTR"])
-except: force_CO_MTR=False
 
-if config_info["plot_phot_spectrum"]==False and plot_fit[0]==False:
-	import matplotlib
-	#matplotlib.use("Agg")  # non-interactive backend for speed
-import matplotlib.pyplot as plt
+
 
 
 
@@ -144,10 +278,7 @@ if starType1=="quadLorentz":
         sigma1_1_boundaries = np.asarray([config_info["sigma1_1_boundaries"]])[0]
     except: raise ValueError("Missing boundaries for star1: A1_1_boundaries/sigma1_1_boundaries")
 
-try:  reddening_Ebv=float(config_info["reddening_Ebv"])
-except: 
-    if os.environ['WD_BASS_INSTALL_DIR'] == "/home/james/python_scripts_path/dwd_fit_package/" and config_info["reddening_Ebv"]=="XX": reddening_Ebv=0
-    reddening_Ebv=config_info["reddening_Ebv"]
+
 
 
 
@@ -157,10 +288,8 @@ if reddening_Ebv=="lookup" or fit_phot_SED:
 	elif type(RA)==float and type(Dec)==float:  RAdeg, Decdeg= RA, Dec;  RA, Dec = miscAstro.ra_dec_deg_to_hr(RAdeg,Decdeg)
 	else: print(type(RA), type(Dec));  raise ValueError
 
-expected_Gmag=config_info["expected_Gmag"]
-nwalkers=config_info["nwalkers"]
-burnin=config_info["nburnin"]
-nsteps=config_info["nsteps"]
+
+
 
 
 if reddening_Ebv=="lookup":
@@ -194,10 +323,15 @@ if reddening_Ebv=="lookup":
 else:
     try: float(reddening_Ebv)
     except Exception as e: print(e); reddening_Ebv=0
-try:  sigma_clip=np.asarray(config_info["sigma_clip"])
-except: sigma_clip=np.full((len(modelHa),),-1)
-try: plot_burnin=config_info["plot_burnin"]
-except: plot_burnin=False
+
+if not arg1_is_photometry_only:
+    from astropy.convolution import Gaussian1DKernel#, convolve
+    try:  sigma_clip=np.asarray(config_info["sigma_clip"])
+    except: sigma_clip=np.full((len(modelHa),),-1)
+
+if is_config_info_given:
+    try: plot_burnin=config_info["plot_burnin"]
+    except: plot_burnin=False
 
 if plot_burnin or plot_corner:
     from corner import corner
@@ -206,8 +340,9 @@ try: want_gaiadr3=np.asarray(config_info["want_gaiadr3"])
 except: want_gaiadr3=True
 if fit_phot_SED:
     try:
-        plax=float(np.asarray(config_info["parallax"])) # in mas
-        plax_unc=float(np.asarray(config_info["parallax_uncertainty"])) # in mas
+        if is_config_info_given:
+            plax=float(np.asarray(config_info["parallax"])) # in mas
+            plax_unc=float(np.asarray(config_info["parallax_uncertainty"])) # in mas
         found_parallax=True
     except:
         from checkLocalStars import checkLocalStars
@@ -311,54 +446,58 @@ if len(sys_args)==4 and "one_by_oneMCMC" in sys_arg2:
         if npamin(share_rv[share_rv!=-1])!=0:   share_rv[share_rv!=-1]-=1
         else:   break
 
-
-if len(share_rv)==0:
-    print("No RVs passed. Exiting script")
-    sys.exit()
+if not arg1_is_photometry_only:
+    if len(share_rv)==0:
+        print("No RVs passed. Exiting script")
+        sys.exit()
     
     
     
-
-if rank==1:
-	print("Processing :   ", len(input_files), "   spectra")
-	for afi, aha, anorm, acut in zip(input_files, modelHa, normaliseHa_all, cut_Ha_all):
-	    print(afi, aha, anorm, acut)
-try: os.mkdir("out")
-except: None
 
 if fit_phot_SED:
     from miscAstro import miscAstro
-    if type(RA)==str and type(Dec)==str:  RAdeg, Decdeg= miscAstro.ra_dec_hr_to_deg(RA,Dec)
+    if (type(RA)==str and type(Dec)==str) or (type(RA)==np.str_ and type(Dec)==np.str_):  RAdeg, Decdeg= miscAstro.ra_dec_hr_to_deg(RA,Dec)
     elif type(RA)==float and type(Dec)==float:  RAdeg, Decdeg= RA, Dec;  RA, Dec = miscAstro.ra_dec_deg_to_hr(RAdeg,Decdeg)
     else: print(type(RA), type(Dec));  raise ValueError
     #checkLocalStars.find_star_in_gaia_edr3(RAdeg, Decdeg, 5, predicted_Gmag=expected_Gmag)
 
 
 if (starType1 != "DA" and starType1 != "DBA" and starType1!="DB") and forced_Scaling == "WD" and fit_phot_SED:   raise ValueError("WD scaling only allowed for DA stars")
-if forced_ephemeris!=False and not (forced_K1=="Fit" or isinstance(forced_K1, float) or forced_Vgamma1=="Fit" or isinstance(forced_Vgamma1, float)):  raise ValueError("Error - knowing the ephemeris and not fitting or knowing any K or Vgamma is weird. Not allowed")
-if (forced_K1==False and forced_Vgamma1=="Fit"):  raise ValueError("Can't fit Vgamma with K free")
+if is_config_info_given:
+    if (forced_ephemeris!=False and not (forced_K1=="Fit" or isinstance(forced_K1, float) or forced_Vgamma1=="Fit" or isinstance(forced_Vgamma1, float))):  raise ValueError("Error - knowing the ephemeris and not fitting or knowing any K or Vgamma is weird. Not allowed")
+    if (forced_K1==False and forced_Vgamma1=="Fit"):  raise ValueError("Can't fit Vgamma with K free")
+    
+    
+    if rank==1:
+	    print("Processing :   ", len(input_files), "   spectra")
+	    for afi, aha, anorm, acut in zip(input_files, modelHa, normaliseHa_all, cut_Ha_all):
+	        print(afi, aha, anorm, acut)
 
 
 
-if not len(input_files)==len(reference_wl)==len(normaliseHa_all)==len(cut_Ha_all)==len(resolutions)==len(share_rv)==len(RV_boundaries1)==len(sigma_clip)==len(HJD_values):
-    print("ALERT");  print("ALERT"); print("ALERT"); print("ALERT"); print("ALERT")
-    print("Mismatch of length of required arrays")
-    print("input_files", len(input_files));  print("reference_wl", len(reference_wl))
-    print("normaliseHa", len(normaliseHa_all));  print("cut_Ha_all", len(cut_Ha_all))
-    print("resolutions", len(resolutions));  print("share_rv", len(share_rv))
-    print("RV_boundaries1", len(RV_boundaries1))
-    print("HJD_values", len(HJD_values))
-    print("sigma_clip", len(sigma_clip))
-    raise ValueError
+    if not (len(input_files)==len(reference_wl)==len(normaliseHa_all)==len(cut_Ha_all)==len(resolutions)==len(share_rv)==len(RV_boundaries1)==len(sigma_clip)==len(HJD_values)):
+        print("ALERT");  print("ALERT"); print("ALERT"); print("ALERT"); print("ALERT")
+        print("Mismatch of length of required arrays")
+        print("input_files", len(input_files));  print("reference_wl", len(reference_wl))
+        print("normaliseHa", len(normaliseHa_all));  print("cut_Ha_all", len(cut_Ha_all))
+        print("resolutions", len(resolutions));  print("share_rv", len(share_rv))
+        print("RV_boundaries1", len(RV_boundaries1))
+        print("HJD_values", len(HJD_values))
+        print("sigma_clip", len(sigma_clip))
+        raise ValueError
 
-
+try: os.mkdir("out")
+except: None
 
 theminww_loadgrid, themaxww_loadgrid=1,1500000
 if fit_phot_SED:
     filterdir=os.environ['WD_BASS_INSTALL_DIR']+"/Filters"
     filter_dict = {"GAIA/GAIA3:Grp":np.array([nploadtxt(filterdir+"/GAIA_GAIA3.Grp.dat",unpack=True), 7619.96, "PHOTON"], dtype=object),
         "GAIA/GAIA3:Gbp":np.array([nploadtxt(filterdir+"/GAIA_GAIA3.Gbp.dat",unpack=True), 5035.75, "PHOTON"], dtype=object), 
-        "GAIA/GAIA3:G": np.array([nploadtxt(filterdir+"/GAIA_GAIA3.G.dat",unpack=True), 5822.39, "PHOTON"], dtype=object),
+        "GAIA/GAIA3:G": np.array([nploadtxt(filterdir+"/GAIA_GAIA3.G.dat",unpack=True), 5823.17, "PHOTON"], dtype=object),
+        "GAIA/GAIA4:Grp":np.array([nploadtxt(filterdir+"/GAIA_GAIA4.Grp.dat",unpack=True), 7634.98, "PHOTON"], dtype=object),
+        "GAIA/GAIA4:Gbp":np.array([nploadtxt(filterdir+"/GAIA_GAIA4.Gbp.dat",unpack=True), 5036.98, "PHOTON"], dtype=object), 
+        "GAIA/GAIA4:G": np.array([nploadtxt(filterdir+"/GAIA_GAIA4.G.dat",unpack=True), 5823.17, "PHOTON"], dtype=object),
         "SDSS:z": np.array([nploadtxt(filterdir+"/SLOAN_SDSS.z.dat",unpack=True), 8922.78, "PHOTON"], dtype=object),
         "SDSS:i": np.array([nploadtxt(filterdir+"/SLOAN_SDSS.i.dat",unpack=True), 7457.89, "PHOTON"], dtype=object),
         "SDSS:r": np.array([nploadtxt(filterdir+"/SLOAN_SDSS.r.dat",unpack=True), 6141.12, "PHOTON"], dtype=object),
@@ -409,8 +548,26 @@ if fit_phot_SED:
         "OAJ_JPLUS.u": np.array([nploadtxt(filterdir+"/OAJ_JPLUS.uJAVA.dat",unpack=True), 3542.20, "PHOTON"], dtype=object),
         "OAJ_JPLUS.J0395": np.array([nploadtxt(filterdir+"/OAJ_JPLUS.J0395.dat",unpack=True), 3938.55, "PHOTON"], dtype=object),
         "OAJ_JPLUS.J0660": np.array([nploadtxt(filterdir+"/OAJ_JPLUS.J0660.dat",unpack=True), 6606.67, "PHOTON"], dtype=object),
-        "OAJ_JPLUS.zSDSS": np.array([nploadtxt(filterdir+"/OAJ_JPLUS.zSDSS.dat",unpack=True), 8940.28, "PHOTON"], dtype=object)
+        "OAJ_JPLUS.zSDSS": np.array([nploadtxt(filterdir+"/OAJ_JPLUS.zSDSS.dat",unpack=True), 8940.28, "PHOTON"], dtype=object),
+        "ATLAS_DR4:u": np.array([nploadtxt(filterdir+"/Paranal_OmegaCAM.u_SDSS.dat",unpack=True), 3605.56, "PHOTON"], dtype=object),
+        "ATLAS_DR4:g": np.array([nploadtxt(filterdir+"/Paranal_OmegaCAM.g_SDSS.dat",unpack=True), 4678.69, "PHOTON"], dtype=object),
+        "ATLAS_DR4:r": np.array([nploadtxt(filterdir+"/Paranal_OmegaCAM.r_SDSS.dat",unpack=True), 6241.29, "PHOTON"], dtype=object),
+        "ATLAS_DR4:i": np.array([nploadtxt(filterdir+"/Paranal_OmegaCAM.i_SDSS.dat",unpack=True), 7507.73, "PHOTON"], dtype=object),
+        "ATLAS_DR4:z": np.array([nploadtxt(filterdir+"/Paranal_OmegaCAM.z_SDSS.dat",unpack=True), 8881.62, "PHOTON"], dtype=object),
+        "SPLUS:J0395": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F395.dat",unpack=True), 3940.17, "PHOTON"], dtype=object),
+        "SPLUS:J0410": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F410.dat",unpack=True), 4094.63, "PHOTON"], dtype=object),
+        "SPLUS:J0430": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F430.dat",unpack=True), 4286.52, "PHOTON"], dtype=object),
+        "SPLUS:J0515": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F515.dat",unpack=True), 5131.93, "PHOTON"], dtype=object),
+        "SPLUS:J0861": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F861.dat",unpack=True), 8607.17, "PHOTON"], dtype=object),
+        "SPLUS:u": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.u.dat",unpack=True), 3542.07, "PHOTON"], dtype=object),
+        "SPLUS:g": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.g.dat",unpack=True), 4715.83, "PHOTON"], dtype=object),
+        "SPLUS:r": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.r.dat",unpack=True), 6202.57, "PHOTON"], dtype=object),
+        "SPLUS:i": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.i.dat",unpack=True), 7627.01, "PHOTON"], dtype=object),
+        "SPLUS:z": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.z.dat",unpack=True), 8913.47, "PHOTON"], dtype=object),
+        "SPLUS:J0378": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F378.dat",unpack=True), 3783.69, "PHOTON"], dtype=object),
+        "SPLUS:J0660": np.array([nploadtxt(filterdir+"/CTIO_S-PLUS.F660.dat",unpack=True), 6616.95, "PHOTON"], dtype=object)
         }
+    
     for an_item in filter_dict:
         filter_wl, filter_transmission = filter_dict[an_item][0]
         mask = filter_transmission > 0
@@ -424,9 +581,54 @@ if fit_phot_SED:
 
 
 
+    
     try:  dojplus=np.asarray(config_info["doJPLUS"])
     except: dojplus=False
-    if dojplus and arg1_is_photometry_only:
+    
+    
+    
+    if not is_config_info_given and arg1_is_photometry_only:
+        sedfilter, sed_wl, sedflux, sedfluxe, catalogue = Fit_phot.get_data("", False)
+        sed_wl_new_list = []
+        for cnt, afilt in enumerate(sedfilter):
+            if sed_wl[cnt]=="fill":
+                sed_wl_new_list.append(filter_dict[afilt][1])
+        sed_wl = np.asarray(sed_wl_new_list)
+        
+        try:
+            GaiaDR4_G_Absmag =float(_Gmag.split("pm")[0])
+            GaiaDR4_G_Absmag_err =float(_Gmag.split("pm")[1])
+            GaiaDR4_BP_Absmag =float(_BPmag.split("pm")[0])
+            GaiaDR4_BP_Absmag_err =float(_BPmag.split("pm")[1])
+            GaiaDR4_RP_Absmag =float(_RPmag.split("pm")[0])
+            GaiaDR4_RP_Absmag_err =float(_RPmag.split("pm")[1])
+            
+            for i, j, _filt, _wl in zip([GaiaDR4_G_Absmag, GaiaDR4_BP_Absmag, GaiaDR4_RP_Absmag], [GaiaDR4_G_Absmag_err, GaiaDR4_BP_Absmag_err, GaiaDR4_RP_Absmag_err], ["GAIA/GAIA4:G", "GAIA/GAIA4:Gbp", "GAIA/GAIA4:Grp"], [5823.17, 5036.98, 7634.98]):
+            
+                _filt_sedflux=10**(23-(i+48.594)/2.5)  #  erg/cm2/s/Hz
+                _filt_sedfluxe=np.sqrt(  ((-(0.9210340371976184*10**((i+243/5)*-0.4+23)))*j)**2   )
+                
+                if _filt=="GAIA/GAIA4:G": # add an extra 1% error to the G-band flux so that it is not overfitting
+                    _filt_sedfluxe=np.sqrt((_filt_sedflux*0.01)**2 + _filt_sedfluxe**2)
+                
+                sedfilter = np.concatenate((sedfilter, np.array([_filt])))
+                sed_wl = np.concatenate((sed_wl, np.array([_wl])))
+                sedflux = np.concatenate((sedflux, np.array([_filt_sedflux])))
+                sedfluxe = np.concatenate((sedfluxe, np.array([_filt_sedfluxe])))
+                catalogue = np.concatenate((catalogue, np.array(["GaiaDR4"])))
+            
+            mask_out_gaia_dr3 = (sedfilter=="GAIA/GAIA3:Grp") | (sedfilter=="GAIA/GAIA3:G") | (sedfilter=="GAIA/GAIA3:Gbp")
+            sedfilter=sedfilter[~mask_out_gaia_dr3]
+            sed_wl=sed_wl[~mask_out_gaia_dr3]
+            sedflux=sedflux[~mask_out_gaia_dr3]
+            sedfluxe=sedfluxe[~mask_out_gaia_dr3]
+            catalogue=catalogue[~mask_out_gaia_dr3]
+            
+        except: None
+        
+                
+    
+    elif dojplus and arg1_is_photometry_only:
         sedfilter, sed_wl, sedflux, sedfluxe = nploadtxt("photSED.dat",unpack=True,dtype=str,comments="#")
         
         sed_wl, sedflux, sedfluxe = sed_wl.astype(float), sedflux.astype(float), sedfluxe.astype(float)
@@ -453,16 +655,12 @@ if fit_phot_SED:
             plax, plx_unc, reddening_Ebv = float(plax), float(plx_unc), float(reddening_Ebv)
         
         
-        
-        
-        
     
     else:
-        url = Fit_phot.get_url_CDS(RA + " " + Dec,5)
         sedfilter, sed_wl, sedflux, sedfluxe = np.array([]), np.array([]), np.array([]), np.array([])
         try:
-            sedfilter, sed_wl, sedflux, sedfluxe, catalogue = Fit_phot.get_data(url, False)
-            if len(sedfilter)<=3:    url2 = Fit_phot.get_url_CDS(RA + " " + Dec,10);    sedfilter2, sed_wl2, sedflux2, sedfluxe2, catalogue2 = Fit_phot.get_data(url, False)
+            sedfilter, sed_wl, sedflux, sedfluxe, catalogue = Fit_phot.get_data("", False)
+            if len(sedfilter)<=3:    sedfilter2, sed_wl2, sedflux2, sedfluxe2, catalogue2 = Fit_phot.get_data(Fit_phot.get_url_CDS(RA + " " + Dec,5), False)
             try: 
                 if len(sedfilter2)>len(sedfilter):    sedfilter, sed_wl, sedflux, sedfluxe, catalogue = sedfilter2, sed_wl2, sedflux2, sedfluxe2, catalogue2
             except: None
@@ -610,7 +808,7 @@ if fit_phot_SED:
     except: None
         
         
-        
+    
     need_air_to_vac=False
     theminww, themaxww = 999999, -999999
     for afilt in sedfilter:
@@ -623,7 +821,8 @@ if fit_phot_SED:
         if minww<theminww: theminww=minww
         if maxww>themaxww: themaxww=maxww
             
-        print(afilt)
+        if rank==1:
+            print(afilt)
         
         if "gaia" in afilt.lower() or "galex" in afilt.lower() or "wise" in afilt.lower():
             need_air_to_vac = True
@@ -638,23 +837,24 @@ if fit_phot_SED:
     
     theminww-=60
     themaxww+=60
-    print(theminww, themaxww)
+    if rank==1:
+        print(theminww, themaxww)
     if theminww== 999999 and themaxww==-999999:  raise ValueError("The filters are likely not recognised in the script. Add them to 'filter_dict'")
     
     
     
 
-
-#Uniform priors over which the variables will be allowed to vary
-p0T1=config_info["p0teff"][0]  # max teff is 14000 for DA
-p0logg1=config_info["p0logg"][0]
-#if forced_Scaling=="ELM" and npamax(p0logg1)>8.3: raise ValueError("For the ELM grid, Althaus mass-temperature-radius relationships do not cover logg>8.5. Decrease the maximum logg")
-p0HoverHe1=config_info["p0HoverHe"][0]
-try:  p0scaling=np.asarray(config_info["p0scaling"]).astype(float)
-except: 
-	p0scaling = None
-	if forced_Scaling==False:
-		raise ValueError("Need to add the bounds 'p0scaling: [X,Y]' into your yaml file")
+if is_config_info_given:
+    #Uniform priors over which the variables will be allowed to vary
+    p0T1=config_info["p0teff"][0]  # max teff is 14000 for DA
+    p0logg1=config_info["p0logg"][0]
+    #if forced_Scaling=="ELM" and npamax(p0logg1)>8.3: raise ValueError("For the ELM grid, Althaus mass-temperature-radius relationships do not cover logg>8.5. Decrease the maximum logg")
+    p0HoverHe1=config_info["p0HoverHe"][0]
+    try:  p0scaling=np.asarray(config_info["p0scaling"]).astype(float)
+    except: 
+	    p0scaling = None
+	    if forced_Scaling==False:
+		    raise ValueError("Need to add the bounds 'p0scaling: [X,Y]' into your yaml file")
 
 
 
@@ -665,6 +865,8 @@ if found_parallax:
     else:
         p0parallax=[plax-8*plax_unc, plax+8*plax_unc]  # only used for plotting. gaussian prior
         if p0parallax[0]<0: p0parallax[0]=0.0001
+    
+
 if starType1.startswith("sd") and fit_phot_SED:
     want_R=True
     Dguess = 3.086E16 * 1000/plax
@@ -900,74 +1102,74 @@ elif starType1=="ELM":
 try:    stack_spectra=np.asarray(config_info["stack_spectra"]).astype(bool)
 except: stack_spectra=False
 
-@njit
-def linear_fit_weighted(x, y, yerr):
-    """
-    Weighted linear regression (handles y errors).
-    Returns slope (m), intercept (b).
-    
-    Parameters
-    ----------
-    x : 1D array
-        Independent variable
-    y : 1D array
-        Dependent variable
-    yerr : 1D array
-        Errors on y (must be > 0)
-    """
-    w = 1.0 / (yerr * yerr)  # weights
-
-    sw = np.sum(w)
-    swx = np.sum(w * x)
-    swy = np.sum(w * y)
-    swxx = np.sum(w * x * x)
-    swxy = np.sum(w * x * y)
-
-    denom = sw * swxx - swx * swx
-    if denom == 0:
-        return 0.0, 0.0
-
-    m = (sw * swxy - swx * swy) / denom
-    b = (swy - m * swx) / sw
-    return m, b
-
-
-@njit
-def linear_fit(x, y):
-    """
-    Simple linear regression (unweighted) using np.sum.
-    Returns slope (m) and intercept (b).
-
-    Parameters
-    ----------
-    x : 1D array
-        Independent variable
-    y : 1D array
-        Dependent variable
-    """
-    n = x.size
-
-    sum_x = np.sum(x)
-    sum_y = np.sum(y)
-    sum_xx = np.sum(x * x)
-    sum_xy = np.sum(x * y)
-
-    denom = n * sum_xx - sum_x * sum_x
-
-    m = (n * sum_xy - sum_x * sum_y) / denom
-    b = (sum_y - m * sum_x) / n
-    return m, b
-
-
-
-# Normalise the input data
-@njit
-def gauss_if_no_flux_error(x, a, mu, sigma, b):
-    return (a * np.exp(-np_square(x-mu) / sigma) + b )#   /  (x*mmm+ccc)
-    #return ((a/sigma/npsqrt(2*np_pi)) * np.exp(-0.5 * np_square((x-mu)/sigma)) + b)  /  (x*mmm+ccc)
-
-
 if not arg1_is_photometry_only:
+    @njit
+    def linear_fit_weighted(x, y, yerr):
+        """
+        Weighted linear regression (handles y errors).
+        Returns slope (m), intercept (b).
+        
+        Parameters
+        ----------
+        x : 1D array
+            Independent variable
+        y : 1D array
+            Dependent variable
+        yerr : 1D array
+            Errors on y (must be > 0)
+        """
+        w = 1.0 / (yerr * yerr)  # weights
+
+        sw = np.sum(w)
+        swx = np.sum(w * x)
+        swy = np.sum(w * y)
+        swxx = np.sum(w * x * x)
+        swxy = np.sum(w * x * y)
+
+        denom = sw * swxx - swx * swx
+        if denom == 0:
+            return 0.0, 0.0
+
+        m = (sw * swxy - swx * swy) / denom
+        b = (swy - m * swx) / sw
+        return m, b
+
+
+    @njit
+    def linear_fit(x, y):
+        """
+        Simple linear regression (unweighted) using np.sum.
+        Returns slope (m) and intercept (b).
+
+        Parameters
+        ----------
+        x : 1D array
+            Independent variable
+        y : 1D array
+            Dependent variable
+        """
+        n = x.size
+
+        sum_x = np.sum(x)
+        sum_y = np.sum(y)
+        sum_xx = np.sum(x * x)
+        sum_xy = np.sum(x * y)
+
+        denom = n * sum_xx - sum_x * sum_x
+
+        m = (n * sum_xy - sum_x * sum_y) / denom
+        b = (sum_y - m * sum_x) / n
+        return m, b
+
+
+
+    # Normalise the input data
+    @njit
+    def gauss_if_no_flux_error(x, a, mu, sigma, b):
+        return (a * np.exp(-np_square(x-mu) / sigma) + b )#   /  (x*mmm+ccc)
+        #return ((a/sigma/npsqrt(2*np_pi)) * np.exp(-0.5 * np_square((x-mu)/sigma)) + b)  /  (x*mmm+ccc)
+
+
     from scipy.optimize import curve_fit
     list_norm_wl_grids, list_normalised_flux, list_normalised_err = [], [], []
     mask_out_Ha_min_all, mask_out_Ha_max_all, cut_limits_min_all, cut_limits_max_all = [], [], [], []
@@ -979,9 +1181,16 @@ if not arg1_is_photometry_only:
     # Normalise the input data
     getcwd = os.getcwd()
     spectra_source_type_is_wl_flux_fluxerr = spectra_source_type=="wl_flux_fluxerr"
+    planet_search=False
     for files, normaliseHa, cut_Ha, ref_wl in zip(input_files, normaliseHa_all, cut_Ha_all, reference_wl):
         if spectra_source_type_is_wl_flux_fluxerr:
             try:  
+                if JM_environment:
+                    if "BD-07_" in files or files.startswith("SALT_CD-38") or files.startswith("SALT_CPD-69") or "HD340611_" in files or "LAN51_" in files or "VDN_DRA_" in files or "WOLF28_" in files:
+                        planet_search = True
+                        raise ValueError
+                    
+                    
                 if JM_environment and ((files.startswith("DESI_") or (files.startswith("SDSS")) and not "COADD" in files)):
                     #wl_data, flux_data, ivar_data = nploadtxt(getcwd+"/"+files, skiprows=1, usecols=(0,1,2),unpack=True)  #  if you have flux errors, files are loaded in normally. Great.
                     wl_data, flux_data, ivar_data, bitmask = nploadtxt(getcwd+"/"+files, skiprows=1,unpack=True)  #  if you have flux errors, files are loaded in normally. Great.
@@ -1028,7 +1237,8 @@ if not arg1_is_photometry_only:
                         #med_flux = np.median(flux_data[mask_norm])   # this gets the median flux of the normalised region
                         flux_e_data = flux_data /25
                     else:
-                        if os.environ['WD_BASS_INSTALL_DIR'] == JM_environment and files.startswith("SDSS"):
+                        if planet_search: raise ValueError
+                        elif os.environ['WD_BASS_INSTALL_DIR'] == JM_environment and files.startswith("SDSS"):
                             wl_data, flux_data, ivar, bitmask = nploadtxt(getcwd+"/"+files, skiprows=1, unpack=True)
                             wl_data, flux_data, ivar = wl_data[bitmask==0], flux_data[bitmask==0], ivar[bitmask==0]
                             snr = flux_data * np.sqrt(ivar)
@@ -1040,9 +1250,12 @@ if not arg1_is_photometry_only:
                     if not JM_environment: raise ValueError("Should include flux errors. I do put a workaround at this part of the code, but use it carefully and make sure to assign the right value to predicted_SNR_of_normalise_region_per_pixel. This largely controls the RV errors")
                 
                     ##### I used this method to fit to FIES observations as errors are not output in its reduction pipeline
-                    wl_data, flux_data = nploadtxt(getcwd+"/"+files, skiprows=2, unpack=True)
+                    try: wl_data, flux_data = nploadtxt(getcwd+"/"+files, skiprows=2, unpack=True)
+                    except: 
+                        if planet_search:  wl_data, flux_data = nploadtxt(getcwd+"/"+files, skiprows=2, usecols=[0,1], unpack=True)
+                        else: raise ValueError
                     
-                    if files.startswith("SALT_CD-38") or files.startswith("SALT_CPD-69"):
+                    if (files.startswith("SALT_CD-38") or files.startswith("SALT_CPD-69")) and not "tell_corr" in files:
                         mask_skylines = ((wl_data>6557.6) & (wl_data<6557.96))  |  ((wl_data>6557.948) & (wl_data<6558.176))  |  ((wl_data>6564.57) & (wl_data<6565.06))  |  ((wl_data>6560.85) & (wl_data<6561.3))  |  ((wl_data>6561.6) & (wl_data<6561.87))  |  ((wl_data>6558.58) & (wl_data<6558.93))  |  ((wl_data>6556.87) & (wl_data<6557.32))
                         wl_data, flux_data = wl_data[~mask_skylines], flux_data[~mask_skylines]
                 
@@ -1643,23 +1856,33 @@ try:    want_extraBB=bool(np.asarray(config_info["extraBB"]))
 except: want_extraBB=False
 if want_extraBB:  #  note: this is barely tested, if I need this in the future sus it out. I never added in the plotting stuff, only fitting for spec/photometry
 	from astropy.modeling import models
-	BBT = np.asarray(config_info["p0BBT"])
-	BBR = np.asarray(config_info["p0BBR"])
+	p0BBT = np.asarray(config_info["p0BBT"])
+	p0BBR = np.asarray(config_info["p0BBR"])
 	for cnt, val in enumerate(p0labels):
 		if val.startswith("RV"):
 			cnt_start_rvs=cnt
 			break
 	
-	p0labels=np.insert(p0labels, cnt_start_rvs, "BBR")
-	p0range=np.insert(p0range, cnt_start_rvs, np.array([p0BBR[0],p0BBR[1]]))
-	pos_min=np.insert(pos_min, cnt_start_rvs, p0BBR[0])
-	pos_max=np.insert(pos_max, cnt_start_rvs, p0BBR[1])
 	
+	new_p0labels, new_p0range, new_pos_min, new_pos_max = [], [], [], [] 
+	for cnt, (alab, aran, amn, amx) in enumerate(zip(p0labels, p0range, pos_min, pos_max)):
+	    if cnt==cnt_start_rvs: 
+	        new_p0labels.append("BBT")
+	        new_p0range.append(np.array([p0BBT[0],p0BBT[1]]))
+	        new_pos_min.append(p0BBT[0])
+	        new_pos_max.append(p0BBT[1])
+	        
+	        new_p0labels.append("BBR")
+	        new_p0range.append(np.array([p0BBR[0],p0BBR[1]]))
+	        new_pos_min.append(p0BBR[0])
+	        new_pos_max.append(p0BBR[1])
+	        
+	    new_p0labels.append(alab)
+	    new_p0range.append(aran)
+	    new_pos_min.append(amn)
+	    new_pos_max.append(amx)
 	
-	p0labels=np.insert(p0labels, cnt_start_rvs, "BBT")
-	p0range=np.insert(p0range, cnt_start_rvs, np.array([p0BBT[0],p0BBT[1]]))
-	pos_min=np.insert(pos_min, cnt_start_rvs, p0BBT[0])
-	pos_max=np.insert(pos_max, cnt_start_rvs, p0BBT[1])
+	p0range, p0labels, pos_min, pos_max = np.asarray(new_p0range), np.asarray(new_p0labels), np.asarray(new_pos_min), np.asarray(new_pos_max)
 	
 	ndim+=2
 
@@ -1669,10 +1892,6 @@ if want_extraBB:  #  note: this is barely tested, if I need this in the future s
 
 psize = pos_max - pos_min
 p0 = [pos_min + psize*np.random.rand(ndim) for i in range(nwalkers)]
-
-
-
-
 
 
 
@@ -1788,12 +2007,6 @@ if starType1_is_DA: ## claude speedup
         if logg_star < 6.5:
             raise ValueError
 
-        #Teff_all = Teff_all_synth;    wl_all = wl_all_synth;    flux_all = flux_all_synth;    logg_all = logg_all_synth
-
-        #temdiff = temperature_star - unique_Teffs_synth
-        #Teff_min=unique_Teffs_synth[npargwhere(temdiff==npamin(temdiff[temdiff>0]))[0][0]]
-        #Teff_max=unique_Teffs_synth[npargwhere(temdiff==npamax(temdiff[temdiff<0]))[0][0]]
-
         if temperature_star == 4000:
             Teff_min = 4000.0; Teff_max = 4250.0
         elif temperature_star == 40000:
@@ -1873,11 +2086,6 @@ if starType1_is_DA: ## claude speedup
         import time
         t1=time.time()
         DA_GRID_LOOKUP = build_DA_grid_lookup()
-
-
-
-
-
 
 
 
@@ -1978,15 +2186,6 @@ if starType1=="ELM":
         else: raise ValueError
                 
                 
-        #minval=10000;   maxval=-10000
-        
-        ## then find the nearest 2 loggs
-        #list_search = [4.0, 4.25, 4.5, 4.75, 5, 5.25, 5.5, 5.75, 6, 6.25, 6.5, 6.75, 7, 7.25, 7.5, 7.75, 8, 8.25, 8.5, 8.75, 9, 9.25, 9.5]
-            
-        #for logg_opts in list_search:
-        #    if logg_opts-logg_star<np.abs(logg_opts-maxval):    maxval = logg_opts
-        #    if logg_star-logg_opts>0:   minval = logg_opts
-        
         
         if logg_star==4.0: minval=4.0; maxval=4.25
         elif logg_star==9.5: minval=9.25; maxval=9.5
@@ -2166,31 +2365,26 @@ def two_unique_values(arr):
     if v0 < v1:   return v0, v1
     else:         return v1, v0
 
+
 @njit
-def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, temperature_star, logg_star):
+def make_grid_finer(wl_grid, ref_wl, model_spectrum):
+    delta_wl_max_min = wl_grid[-1] - wl_grid[0]  # because I did npunique above, the wl_grid is ordered, so the first element is the min and the last element is the max 
+    
+    if ref_wl>6500:     fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*50)) # 0.02AA spacing
+    elif ref_wl>4500:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*33)) # 0.03AA spacing
+    elif ref_wl>4200:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*20)) # 0.05AA spacing
+    else:               fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*10)) # 0.1AA spacing
+    
+    return fine_grid, interp(fine_grid, wl_grid, model_spectrum)
+
+
+@njit
+def return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, temperature_star, logg_star):
     if ref_wl>6000:    excess_slack=9.85 # angstroms to allow variation with RV of star. Here, Halpha goes +-450kms-1. Increase this if RV diff larger (remember you need some excess for convolution)
     else:  excess_slack=7.3 # angstroms to allow variation with RV of star. Here, Hbeta goes +-450kms-1. Increase this if RV diff larger (remember you need some excess for convolution)
     
     mask_logg_wl = ((wl_all1_N > ref_wl+cut_limits_min-excess_slack) & (wl_all1_N < ref_wl+cut_limits_max+excess_slack))
     Grav_N_N = Grav1_N[mask_logg_wl];   wl_all_N_N=wl_all1_N[mask_logg_wl];    flux_N_N=flux1_N[mask_logg_wl];    Teff_N_N=Teff1_N[mask_logg_wl]
-    
-    # interpolate for a model at the reference wavelength with this mcmc interation
-    #wl_grid, unique_Ts, unique_Gs = npunique(wl_all_N_N), npunique(Teff_N_N), npunique(Grav_N_N)
-    #T0, T1 = unique_Ts
-    #G0, G1 = unique_Gs
-    #maskT0 = Teff_N_N==unique_Ts[0]
-    #maskT1 = Teff_N_N==unique_Ts[1]
-    #maskG0 = Grav_N_N==unique_Gs[0]
-    #maskG1 = Grav_N_N==unique_Gs[1]
-    #ffffsss1 = flux_N_N[maskT0 & maskG0]
-    #ffffsss2 = flux_N_N[maskT0 & maskG1]
-    #ffffsss3 = flux_N_N[maskT1 & maskG0]
-    #ffffsss4 = flux_N_N[maskT1 & maskG1]
-    
-    #try:
-    #    model_spectrum = (flux_N_N[maskT0 & maskG0] * (unique_Ts[1] - temperature_star) * (unique_Gs[1] - logg_star) +           flux_N_N[maskT1 & maskG0] * (temperature_star - unique_Ts[0]) * (unique_Gs[1] - logg_star) +            flux_N_N[maskT0 & maskG1] * (unique_Ts[1] - temperature_star) * (logg_star - unique_Gs[0]) +            flux_N_N[maskT1 & maskG1] * (temperature_star - unique_Ts[0]) * (logg_star - unique_Gs[0])           ) / ((unique_Ts[1] - unique_Ts[0]) * (unique_Gs[1] - unique_Gs[0]))
-    #except:    raise ValueError(unique_Ts, unique_Gs, unique_Ts[0], unique_Ts[1], unique_Gs[0], unique_Gs[1], len(flux_N_N[maskT0 & maskG0]), len(flux_N_N[maskT0 & maskG1]), len(flux_N_N[maskT1 & maskG0]), len(flux_N_N[maskT1 & maskG1]), temperature_star, logg_star)
-    
     
     
     wl_grid = npunique(wl_all_N_N)
@@ -2201,26 +2395,13 @@ def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, 
     maskT1 = Teff_N_N==T1
     maskG0 = Grav_N_N==G0
     maskG1 = Grav_N_N==G1
-    #ffffsss1 = flux_N_N[maskT0 & maskG0]
-    #ffffsss2 = flux_N_N[maskT0 & maskG1]
-    #ffffsss3 = flux_N_N[maskT1 & maskG0]
-    #ffffsss4 = flux_N_N[maskT1 & maskG1]
     
     
-    #try:
     model_spectrum = (flux_N_N[maskT0 & maskG0] * (T1 - temperature_star) * (G1 - logg_star) +           flux_N_N[maskT1 & maskG0] * (temperature_star - T0) * (G1 - logg_star) +            flux_N_N[maskT0 & maskG1] * (T1 - temperature_star) * (logg_star - G0) +            flux_N_N[maskT1 & maskG1] * (temperature_star - T0) * (logg_star - G0)           ) / ((T1 - T0) * (G1 - G0))
-    #except:    raise ValueError(T0, T1, G0, G1, len(flux_N_N[maskT0 & maskG0]), len(flux_N_N[maskT0 & maskG1]), len(flux_N_N[maskT1 & maskG0]), len(flux_N_N[maskT1 & maskG1]), temperature_star, logg_star)
-
     
-    wl_min = wl_grid[0]  # because I did npunique above, the wl_grid is ordered, so the first element is the min and the last element is the max
-    wl_max = wl_grid[-1]
     
-    if ref_wl>6500:     fine_grid=nplinspace(wl_min,wl_max,int((wl_max - wl_min)*50)) # 0.02AA spacing
-    elif ref_wl>4500:   fine_grid=nplinspace(wl_min,wl_max,int((wl_max - wl_min)*33)) # 0.03AA spacing
-    elif ref_wl>4200:   fine_grid=nplinspace(wl_min,wl_max,int((wl_max - wl_min)*20)) # 0.05AA spacing
-    else:               fine_grid=nplinspace(wl_min,wl_max,int((wl_max - wl_min)*10)) # 0.1AA spacing
-    
-    return fine_grid, interp(fine_grid, wl_grid, model_spectrum)
+    fine_grid, model_spectrum = make_grid_finer(wl_grid, ref_wl, model_spectrum)
+    return fine_grid, model_spectrum
     
 
 if not starType1_is_DA and starType1!="ELM":
@@ -2389,16 +2570,6 @@ if fit_phot_SED and (forced_Scaling=="WD" or forced_Scaling=="ELM"):
 
 
 
-#checkT1, checklogg1, checkHoverHe1, checkscaling, checkR, checkDummy, checkBBT, checkBBR = False, False, False, False, False, False, False, False
-#if forced_teff1==0: checkT1=True
-#if forced_logg1==0: checklogg1=True
-#if forced_HoverHe1==0 and (starType1=="DBA" or starType1.startswith("sd")): checkHoverHe1=True
-#if forced_Scaling==False and fit_phot_SED: checkscaling=True
-#if fit_phot_SED and starType1.startswith("sd"): checkR = True
-#if want_extraBB: checkBBT, checkBBR = True, True
-#if "Dummy" in p0labels: checkDummy=True
-
-
 param_index = {label: i for i, label in enumerate(p0labels)}
 
 RV_in_labels = False
@@ -2447,9 +2618,9 @@ if IDX_BBT is None: IDX_BBT=-1
 if IDX_BBR is None: IDX_BBR=-1
 
 
-
-last_label_has_RV = "RV" in p0labels[-1]
-use_forced_orbit = isinstance(forced_P0, float) and isinstance(forced_T0, float)
+if is_config_info_given:
+    last_label_has_RV = "RV" in p0labels[-1]
+    use_forced_orbit = isinstance(forced_P0, float) and isinstance(forced_T0, float)
 
 
 @njit(fastmath=True)
@@ -2470,22 +2641,6 @@ def lnprior(theta, arguments):
     used_RV_boundaries = arguments[9]
     
     
-    #if False:
-    #    ggg = param_index.get  # local alias — avoids global lookup overhead
-    #    
-    #    T1 = theta[ggg("T1")]  if ggg("T1") is not None else None
-    #    logg1 = theta[ggg("logg1")]  if ggg("logg1") is not None else None
-    #    HoverHe1 = theta[ggg("H/He1")]  if ggg("H/He1") is not None else None
-    #    mcmc_K1 = theta[ggg("K1")]  if ggg("K1") is not None else None
-    #    mcmc_Vgamma1 = theta[ggg("Vg1")]  if ggg("Vg1") is not None else None
-    #    Scaling = theta[ggg("Scaling")]  if ggg("Scaling") is not None else None
-    #    mcmc_parallax = theta[ggg("Parallax")]  if ggg("Parallax") is not None else None
-    #    mcmc_R = theta[ggg("R")]  if ggg("R") is not None else None
-    #    mcmc_Dummy = theta[ggg("Dummy")]  if ggg("Dummy") is not None else None
-    #    if want_extraBB:
-    #        mcmc_BBT = theta[ggg("BBT")]  if ggg("BBT") is not None else None
-    #        mcmc_BBR = theta[ggg("BBR")]  if ggg("BBR") is not None else None
-    #else:
     
     if IDX_T1>=0 and not (p0T1[0]<theta[IDX_T1]<p0T1[1]): return minus_npinf
     if IDX_logg1>=0 and not (p0logg1[0]<theta[IDX_logg1]<p0logg1[1]): return minus_npinf
@@ -2526,7 +2681,8 @@ def lnprior(theta, arguments):
                 if not p0Vgamma1[0] < mcmc_Vgamma1 < p0Vgamma1[1]:    return minus_npinf
         
     
-    if IDX_Parallax>=0: 
+    if IDX_Parallax>=0:
+        if theta[IDX_Parallax]<=0: return minus_npinf
         return np.log(1.0/(npsqrt(2*np_pi)*plax_unc))-0.5*(theta[IDX_Parallax]-plax)**2/plax_unc**2
     return 0.0
     
@@ -2539,17 +2695,6 @@ def lnlike(theta, arguments):
     if type(input_files)==np.str_:
         input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, normalised_wavelength, normalised_flux, normalised_err,  inp_resolution, used_RV_boundaries, HJD_values, sigma_clip = [input_files], [share_rv], [reference_wl], [cut_Ha_all], [normaliseHa_all], [normalised_wavelength], [normalised_flux], [normalised_err],  [inp_resolution], [used_RV_boundaries], [HJD_values], [sigma_clip]
     
-    
-    #if False:
-    #    T1 = theta[param_index["T1"]] if "T1" in param_index else forced_teff1
-    #    logg1 = theta[param_index["logg1"]] if "logg1" in param_index else forced_logg1
-    #    HoverHe1 = theta[param_index["H/He1"]] if "H/He1" in param_index else forced_HoverHe1
-    #    mcmc_K1 = theta[param_index["K1"]] if "K1" in param_index else forced_K1
-    #    mcmc_Vgamma1 = theta[param_index["Vg1"]] if "Vg1" in param_index else forced_Vgamma1
-    #    Scaling = theta[param_index["Scaling"]] if "Scaling" in param_index else forced_Scaling
-    #    mcmc_parallax = theta[param_index["Parallax"]] if "Parallax" in param_index else None
-    #    mcmc_R = theta[param_index["R"]] if "R" in param_index else None
-    #    #mcmc_Dummy = theta[param_index["Dummy"]] if "Dummy" in param_index else None
         
     
     if IDX_T1>=0: T1 = theta[IDX_T1]
@@ -2560,13 +2705,6 @@ def lnlike(theta, arguments):
         if IDX_Vg1>=0: mcmc_Vgamma1 = theta[IDX_Vg1]
     if IDX_Scaling>=0: Scaling = theta[IDX_Scaling]
         
-        
-    #if IDX_Dummy>=0: mcmc_Dummy = theta[IDX_Dummy]
-    #if want_extraBB:
-    #    if IDX_BBT>=0: mcmc_BBT = theta[IDX_BBT]
-    #    if IDX_BBR>=0: mcmc_BBR = theta[IDX_BBR]
-    
-    
     
     
     if want_extraBB:
@@ -2579,9 +2717,13 @@ def lnlike(theta, arguments):
         if fit_phot_SED:
             if IDX_Parallax>=0: mcmc_parallax = theta[IDX_Parallax]
             spectrumBB /= (1000/mcmc_parallax*3.086e+16)**2     #  power / frequency
+        
+        spectrumBB_Jy = spectrumBB.to("Jy", u.spectral_density(wav=BBwlgrid*u.AA)).value
+        spectrumBB_Jy *= ext.extinguish(BBwlgrid*u.AA, Ebv=reddening_Ebv)
+        
         spectrumBB = spectrumBB.to("erg/(s cm2 Hz)", u.spectral_density(wav=BBwlgrid*u.AA)).value
         spectrumBB *= ext.extinguish(BBwlgrid*u.AA, Ebv=reddening_Ebv)
-        constraintsBB=[BBwlgrid, spectrumBB]
+        constraintsBB=[BBwlgrid, spectrumBB_Jy]
     else: spectrumBB=0#; constraintsBB=0
     
     
@@ -2617,7 +2759,6 @@ def lnlike(theta, arguments):
         if not want_extraBB: constraintsBB=0
         if IDX_Parallax>=0: mcmc_parallax = theta[IDX_Parallax]
         else: mcmc_parallax=0
-        if IDX_R>=0: mcmc_R = theta[IDX_R]
         
         if ignore_absolute_flux_phot: R1=0 
         elif starType1=="ELM":
@@ -2627,16 +2768,20 @@ def lnlike(theta, arguments):
         elif forced_Scaling=="WD" and starType1=="DBA" or starType1=="DB" or starType1=="DC":
             R1 = get_MTR_DB(T1, logg=logg1)
         elif isinstance(forced_Scaling, float): Scaling=forced_Scaling;  R1=0
+        
+        if IDX_R>=0: R1 = mcmc_R
         if np.isnan(R1): raise ValueError(T1, logg1)
         
         
         
         if star1_DA_DB_DC_ELM:
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, T1, logg1, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=R1, parallax=mcmc_parallax, red=reddening_Ebv, extraflux=constraintsBB, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
-        elif starType1=="DBA":
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=R1, parallax=mcmc_parallax, red=reddening_Ebv, extraflux=constraintsBB, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
-        elif starType1.startswith("sd"):
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=mcmc_R, parallax=mcmc_parallax, red=reddening_Ebv, extraflux=constraintsBB, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
+            H_over_He_values_star1, HoverHe1_value = None, None
+        elif starType1=="DBA" or starType1.startswith("sd"):
+            H_over_He_values_star1, HoverHe1_value = HoverHe1_N, HoverHe1
+        
+        smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, H_over_He_values_star1, T1, logg1, HoverHe1_value, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=R1, parallax=mcmc_parallax, red=reddening_Ebv, extraflux=constraintsBB, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
+        
+        
         
         if ignore_absolute_flux_phot:
             rchisq_phot, chisq_phot, norm_ignore_abs_flux = Fit_phot.process_photometry_in_each_pb(smeared_wl, smeared_flux, sedfilter, sed_wl, sedflux, sedfluxe, filter_dict=filter_dict, theminww_plot=theminww+50, themaxww_plot=themaxww+50, single_or_double="single", return_points_for_phot_model=False, ignore_absolute_flux_phot=ignore_absolute_flux_phot, need_air_to_vac_conversion=need_air_to_vac)
@@ -2656,7 +2801,6 @@ def lnlike(theta, arguments):
         elif isinstance(spec1flux, np.ndarray): no_need_to_recompute=True   #type(spec1flux).__module__ == np.__name__
         else:   no_need_to_recompute = False
         
-
         
         
         
@@ -2676,10 +2820,13 @@ def lnlike(theta, arguments):
                 elif isinstance(spec1flux, np.ndarray):  #type(spec1flux).__module__ == np.__name__:
                     mask1 =  (spec1wl>ref_wl+cut_wl_min-10) & (spec1wl<ref_wl+cut_wl_max+10)
                     model_wl1, model_spectrum_star1 = spec1wl[mask1], spec1flux[mask1]
+                
+                
+                model_wl1, model_spectrum_star1 = make_grid_finer(model_wl1, ref_wl, model_spectrum_star1)
 
             
             else:
-                if star1_DA_DB_DC_ELM:  model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, T1, logg1)
+                if star1_DA_DB_DC_ELM:  model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, T1, logg1)
                 elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1)
                 elif starType1.startswith("sd"): model_wl1, model_spectrum_star1 = return_model_spectrum_subdwarf(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1)
                 
@@ -2718,12 +2865,12 @@ def lnlike(theta, arguments):
                 if (ref_wl, res) not in convolved_for_this_ref_wl:
                     key = (ref_wl, res, model_wl1[10], model_wl1[9])
                     #if key not in KERNEL_CACHE:
-                    #    KERNEL_CACHE[key] = Gaussian1DKernel(stddev=0.5*(ref_wl/resolutions[ii])/(model_wl1[10]-model_wl1[9]))
+                    #    KERNEL_CACHE[key] = Gaussian1DKernel(stddev=(ref_wl/resolutions[ii])/(model_wl1[10]-model_wl1[9])  /  2.3548)
                 
                     #interparmodel_old = convolve(model_spectrum_star1, KERNEL_CACHE[key], boundary = 'extend')
                 
                     if key not in KERNEL_CACHE:
-                        kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/res)/(model_wl1[10]-model_wl1[9])).array
+                        kern_array = Gaussian1DKernel(stddev=(ref_wl/res)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                         KERNEL_CACHE[key] =  kern_array/kern_array.sum() # need to normalise to preserve flux. astropy does this automatically 
                     
                     convolved_for_this_ref_wl[(ref_wl, res)] = correlate1d(model_spectrum_star1, KERNEL_CACHE[key], mode="nearest")
@@ -2788,9 +2935,6 @@ def lnlike(theta, arguments):
                     
                 
                     
-                
-                
-                
         #try: rchisq_spec=chisq_spec/(len(share_rv[share_rv==-1]) - 1)
         #except: rchisq_spec=chisq_spec  #  when 1 spectrum is used, enters here
     
@@ -2978,7 +3122,7 @@ if not (starType1.startswith("D")  or starType1.startswith("sd") or starType1=="
                 
                 
                 #interparr = convolve(interparr, Gaussian1DKernel(stddev=resstd), boundary = 'extend')
-                kern_array = Gaussian1DKernel(0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+                kern_array = Gaussian1DKernel((ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                 interparr = correlate1d(interparr, kern_array/kern_array.sum(), mode="nearest")
                 
                 
@@ -3164,7 +3308,7 @@ if not (starType1.startswith("D")  or starType1.startswith("sd") or starType1=="
                 
                 # Smear to the resolution desired
                 #interparr = convolve(interparr, Gaussian1DKernel(stddev=resstd), boundary = 'extend')
-                kern_array = Gaussian1DKernel(0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+                kern_array = Gaussian1DKernel((ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                 interparr = correlate1d(interparr, kern_array/kern_array.sum(), mode="nearest")
                 interparr = interp(normalised_wavelength, model_wl1, interparr)
                     
@@ -3289,7 +3433,7 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
                 R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR, ELM=True)
             elif forced_Scaling=="WD" and starType1_is_DA:
                 R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR)
-            elif forced_Scaling=="WD" and starType1=="DBA"  or starType1=="DB" or starType1=="DC":
+            elif forced_Scaling=="WD" and starType1=="DBA" or starType1=="DB" or starType1=="DC":
                 R1 = get_MTR_DB(T1_med, logg=logg1_med)
             else: Scaling_med=forced_Scaling
     
@@ -3324,7 +3468,7 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
     cut_limits_min, cut_limits_max = npamin(cut_Ha_all.T), npamax(cut_Ha_all.T)
     
     if starType1.startswith("D")  or starType1.startswith("sd") or starType1=="ELM":
-        if starType1_is_DA or starType1=="DB" or starType1=="DC" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+        if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
         elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
         elif starType1.startswith("sd"):  model_wl1, model_spectrum_star1 = return_model_spectrum_subdwarf(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
     
@@ -3417,8 +3561,8 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
                     resAA = desired_refwl/inp_resolution
                     
                     
-                    #smear_model_spectrum_star1 = convolve(spec1, Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])), boundary = 'extend')
-                    kern_array = Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])).array
+                    #smear_model_spectrum_star1 = convolve(spec1, Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548), boundary = 'extend')
+                    kern_array = Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548).array
                     smear_model_spectrum_star1 = correlate1d(spec1, kern_array/kern_array.sum(), mode="nearest")
                     
                     smear_model_spectrum_star1 = interp(wl1, wl1+wl_RV1, smear_model_spectrum_star1)
@@ -3435,8 +3579,8 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
                     interparr = interp(normalised_wavelength, wl1, interparr)
                     
                     
-                    #smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])), boundary = 'extend')
-                    kern_array = Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])).array
+                    #smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548), boundary = 'extend')
+                    kern_array = Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548).array
                     smear_gauss1 = correlate1d(gauss1, kern_array/kern_array.sum(), mode="nearest")
                     
                     smear_gauss1 = interp(normalised_wavelength, wl1+wl_RV1, smear_gauss1)
@@ -3644,14 +3788,14 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
             
             
             #smear_model_spectrum_star1 = convolve(model_spectrum_star1, Gaussian1DKernel(stddev=0.5*resAA/(model_wl1[10]-model_wl1[9])), boundary = 'extend')
-            kern_array = Gaussian1DKernel(stddev=0.5*resAA/(model_wl1[10]-model_wl1[9])).array
+            kern_array = Gaussian1DKernel(stddev=resAA/(model_wl1[10]-model_wl1[9])  /  2.3548).array
             smear_model_spectrum_star1 = correlate1d(model_spectrum_star1, kern_array/kern_array.sum(), mode="nearest")
             
             if sys_arg1=="RV_gauss":
                 gauss1 = agauss(model_wl1, A1_med, desired_wl, std_dev1_med)
                 
-                #smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=0.5*resAA/(model_wl1[10]-model_wl1[9])), boundary = 'extend')
-                kern_array = Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])).array
+                #smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=resAA/(model_wl1[10]-model_wl1[9])  /  2.3548), boundary = 'extend')
+                kern_array = Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548).array
                 smear_gauss1 = correlate1d(gauss1, kern_array/kern_array.sum(), mode="nearest")
             
             if starType1=="quadLorentz":
@@ -3778,17 +3922,15 @@ if sys_arg1=="RV" or sys_arg1=="RV_gauss":
                 print(in_fi)
                 fig, (ax, ax2) = plt.subplots(1,2,gridspec_kw={'width_ratios': [2, 2]})#,sharey=True)
                 plt.subplots_adjust(wspace=.0)
-                #fine_grid = nplinspace(npamin(normalised_wavelength[clip_mask]), npamax(normalised_wavelength[clip_mask]), 100000)
-                fine_grid = normalised_wavelength
                 if sys_arg1=="RV_gauss":
-                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(fine_grid, WDmodel(fine_grid, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1, gauss1=smear_gauss1) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
+                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(normalised_wavelength, WDmodel(normalised_wavelength, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1, gauss1=smear_gauss1) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
                 else:
-                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(fine_grid, WDmodel(fine_grid, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
+                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(normalised_wavelength, WDmodel(normalised_wavelength, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
                 mask_small_region = (normalised_wavelength>desired_refwl-17) & (normalised_wavelength<desired_refwl+17)
                 if sys_arg1=="RV_gauss":
-                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(fine_grid[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(fine_grid, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1, gauss1=smear_gauss1)[mask_small_region] + off, c='orange')
+                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(normalised_wavelength, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1, gauss1=smear_gauss1)[mask_small_region] + off, c='orange')
                 else:
-                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(fine_grid[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(fine_grid, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1)[mask_small_region]  + off, c='orange')
+                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(normalised_wavelength, RV1, wl1=model_wl1, spec1=smear_model_spectrum_star1)[mask_small_region]  + off, c='orange')
                 ax2.set_yticks([])
                 ax2.axvline(-100,c='grey', ls='dotted')
                 ax2.axvline(100,c='grey', ls='dotted')
@@ -3815,31 +3957,32 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
     
         
     if starType1.startswith("D")  or starType1.startswith("sd") or starType1=="ELM":
-        
-        dict_cut_wl_min_max = {}
-        for ref_wl in npunique(reference_wl):
-            mask_ref_wl = reference_wl==ref_wl
-            ref_wl_cut_lims_min, ref_wl_cut_lims_max = cut_Ha_all[mask_ref_wl].T
-            cut_wl_min, cut_wl_max = npamin(ref_wl_cut_lims_min), npamax(ref_wl_cut_lims_max)
-            dict_cut_wl_min_max[ref_wl] = [cut_wl_min, cut_wl_max]
+        if is_config_info_given:
+            dict_cut_wl_min_max = {}
+            for ref_wl in npunique(reference_wl):
+                mask_ref_wl = reference_wl==ref_wl
+                ref_wl_cut_lims_min, ref_wl_cut_lims_max = cut_Ha_all[mask_ref_wl].T
+                cut_wl_min, cut_wl_max = npamin(ref_wl_cut_lims_min), npamax(ref_wl_cut_lims_max)
+                dict_cut_wl_min_max[ref_wl] = [cut_wl_min, cut_wl_max]
         
         if forced_teff1!=0 and forced_logg1!=0:
-            if starType1_is_DA:
-                Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids(forced_teff1, forced_logg1)
-                model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, forced_teff1, forced_logg1)
+            if starType1_is_DA or starType1=="ELM":
+                if starType1_is_DA:     Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids(forced_teff1, forced_logg1)
+                elif starType1=="ELM":  Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_ELMgrids(forced_teff1, forced_logg1)
+                model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, forced_teff1, forced_logg1)
             elif starType1.startswith("sd"):
                 Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N = return_DBAgrids(forced_teff1, forced_logg1, forced_HoverHe1)
                 model_wl1, model_spectrum_star1 = return_model_spectrum_subdwarf(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
-            elif starType1=="ELM":
-                Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_ELMgrids(forced_teff1, forced_logg1)
-                model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, forced_teff1, forced_logg1)
             
             
             sampler = EnsembleSampler(nwalkers, ndim, lnprob, pool=pool, args=[[input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, list_norm_wl_grids, list_normalised_flux, list_normalised_err,  resolutions, np.asarray(used_RV_boundaries), HJD_values, sigma_clip, npunique(reference_wl), model_wl1, model_spectrum_star1, np.arange(0,len(input_files),1), dict_cut_wl_min_max]])
             
             
         else:
-            sampler = EnsembleSampler(nwalkers, ndim, lnprob, pool=pool, args=[[input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, list_norm_wl_grids, list_normalised_flux, list_normalised_err,  resolutions, np.asarray(used_RV_boundaries), HJD_values, sigma_clip, npunique(reference_wl), None, None, np.arange(0,len(input_files),1), dict_cut_wl_min_max]])
+            if is_config_info_given:
+                sampler = EnsembleSampler(nwalkers, ndim, lnprob, pool=pool, args=[[input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, list_norm_wl_grids, list_normalised_flux, list_normalised_err,  resolutions, np.asarray(used_RV_boundaries), HJD_values, sigma_clip, npunique(reference_wl), None, None, np.arange(0,len(input_files),1), dict_cut_wl_min_max]])
+            else:
+                sampler = EnsembleSampler(nwalkers, ndim, lnprob, pool=pool, args=[[None, None, None, None, None, list_norm_wl_grids, list_normalised_flux, list_normalised_err,  None, None, None, None, None, None, None, None, None]])
     
     elif starType1=="quadLorentz":
         sampler = EnsembleSampler(nwalkers, ndim, lnprob_quad_lorentz, pool=pool, args=[[input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, list_norm_wl_grids, list_normalised_flux, list_normalised_err,  resolutions, np.asarray(used_RV_boundaries), HJD_values, sigma_clip, npunique(reference_wl), None, None, None, None, None]])
@@ -3865,29 +4008,20 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
     if plot_burnin:
         #Make a corner plot which shows values
         samples=nploadtxt("out/MCMC_samples_burnin.dat")
-        
         fig = corner(samples, labels=p0labels, range=p0range, bins=30,smooth=True, quantiles=[0.16, 0.5, 0.84], show_titles=True, labels_args={"fontsize": 40}, title_fmt = '.3f')
-        fig.savefig("out/corner_burnin.pdf")
-        plt.close()
-        del fig
+        fig.savefig("out/corner_burnin.pdf");  plt.close();  del fig
     
 
     sampler.reset()
-    #pos=nploadtxt("out/MCMC_burninpos.dat")
-    
 
     pos, prob, state = sampler.run_mcmc(pos,nsteps,progress=True)
     print("MCMC completed")
-    #os.remove("out/MCMC_burninpos.dat")
     pool.close()
 
     samples = sampler.flatchain
     
     if plot_corner:
         np.savetxt("out/MCMC_samples.dat",samples)
-        
-        #Make a corner plot which shows values
-        #samples=nploadtxt("out/MCMC_samples.dat")
         
         fig2 = corner(samples, labels=p0labels, range=p0range, bins=30,smooth=True, quantiles=[0.16, 0.5, 0.84], show_titles=True, labels_args={"fontsize": 40}, title_fmt = '.3f')
         fig2.savefig("out/corner.pdf")
@@ -3952,7 +4086,8 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
         K1_med = np.percentile(K1_result, 50, axis=0);     K1_min = np.percentile(K1_result, 16, axis=0);   K1_max = np.percentile(K1_result, 84, axis=0)
         lines_to_write.append("K1:\n")
         lines_to_write.append(str(K1_med) + "\t" + str(np.percentile(K1_result, 16, axis=0) - K1_med) + "\t" + str(np.percentile(K1_result, 84, axis=0) - K1_med) + "\n")
-    else:   K1_med = forced_K1;   K1_min = 0;   K1_max=0
+    else:   
+        if is_config_info_given: K1_med = forced_K1;   K1_min = 0;   K1_max=0
 
 
     if IDX_Vg1>=0:
@@ -3960,7 +4095,8 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
         Vgamma1_med = np.percentile(Vgamma1_result, 50, axis=0);   Vgamma1_min = np.percentile(Vgamma1_result, 16, axis=0);   Vgamma1_max = np.percentile(Vgamma1_result, 84, axis=0)
         lines_to_write.append("Vg1:\n")
         lines_to_write.append(str(Vgamma1_med) + "\t" + str(np.percentile(Vgamma1_result, 16, axis=0) - Vgamma1_med) + "\t" + str(np.percentile(Vgamma1_result, 84, axis=0) - Vgamma1_med) + "\n")
-    else:   Vgamma1_med = forced_Vgamma1;   Vgamma1_min = 0;   Vgamma1_max=0
+    else:   
+        if is_config_info_given: Vgamma1_med = forced_Vgamma1;   Vgamma1_min = 0;   Vgamma1_max=0
 
 
     if IDX_Scaling>=0:
@@ -3968,7 +4104,8 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
         Scaling_med = np.percentile(Scaling_result, 50, axis=0);   Scaling_min = np.percentile(Scaling_result, 16, axis=0);   Scaling_max = np.percentile(Scaling_result, 84, axis=0)
         lines_to_write.append("Scaling:\n")
         lines_to_write.append(str(Scaling_med) + "\t" + str(np.percentile(Scaling_result, 16, axis=0) - Scaling_med) + "\t" + str(np.percentile(Scaling_result, 84, axis=0) - Scaling_med) + "\n")
-    else:   Scaling_med = forced_Scaling;   Scaling_min = 0;   Scaling_max=0
+    else:   
+        if is_config_info_given: Scaling_med = forced_Scaling;   Scaling_min = 0;   Scaling_max=0
     
     if IDX_Parallax>=0:
         parallax_result = samples[::,IDX_Parallax]
@@ -3983,6 +4120,36 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
         R_med = np.percentile(R_result, 50, axis=0);   R_min = np.percentile(R_result, 16, axis=0);   R_max = np.percentile(R_result, 84, axis=0)
         lines_to_write.append("R:\n")
         lines_to_write.append(str(R_med) + "\t" + str(np.percentile(R_result, 16, axis=0) - R_med) + "\t" + str(np.percentile(R_result, 84, axis=0) - R_med) + "\n")
+    
+    
+    
+    if IDX_BBT>=0:
+        BBT_result = samples[::,IDX_BBT]
+        BBT_med = np.percentile(BBT_result, 50, axis=0);   BBT_min = np.percentile(BBT_result, 16, axis=0);   BBT_max = np.percentile(BBT_result, 84, axis=0)
+        lines_to_write.append("BBT:\n")
+        lines_to_write.append(str(BBT_med) + "\t" + str(np.percentile(BBT_result, 16, axis=0) - BBT_med) + "\t" + str(np.percentile(BBT_result, 84, axis=0) - BBT_med) + "\n")
+    
+    
+    if IDX_BBR>=0:
+        BBR_result = samples[::,IDX_BBR]
+        BBR_med = np.percentile(BBR_result, 50, axis=0);   BBR_min = np.percentile(BBR_result, 16, axis=0);   BBR_max = np.percentile(BBR_result, 84, axis=0)
+        lines_to_write.append("BBR:\n")
+        lines_to_write.append(str(BBR_med) + "\t" + str(np.percentile(BBR_result, 16, axis=0) - BBR_med) + "\t" + str(np.percentile(BBR_result, 84, axis=0) - BBR_med) + "\n")
+    
+    if IDX_T1>=0 and IDX_logg1>=0:
+        if starType1=="DA":
+            R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus)
+        elif starType1=="ELM": 
+            R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, ELM=True)
+        elif starType1=="DBA"  or starType1=="DB" or starType1=="DC":
+            R1 = get_MTR_DB(T1_med, logg=logg1_med)
+            
+        if starType1=="DA" or starType1=="ELM":
+            M1 = get_MTR(T1_med, logg=logg1_med, return_M=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus)
+            lines_to_write.append("M1:"+str(M1)+"\n")
+        
+        lines_to_write.append("R1:"+str(R1)+"\n")
+        
 
 
 
@@ -4012,6 +4179,13 @@ elif sys_arg1=="ATM" or arg1_is_photometry_only:
 
             teff_samples = rng.normal(teff, tefferr, n_samples)
             logg_samples = rng.normal(logg, loggerr, n_samples)
+            
+            mask_out_of_bound = (teff_samples>p0T1[0]) & (teff_samples<p0T1[1]) & (logg_samples<p0logg1[1]) & (logg_samples>p0logg1[0])
+            print("MASKED TO " + str(p0T1[0]) + "<T<" + str(p0T1[1]) + " and "+str(p0logg1[0]) + "<logg<" + str(p0logg1[1]) + " for mass errors")
+            teff_samples = teff_samples[mask_out_of_bound]
+            logg_samples = logg_samples[mask_out_of_bound]
+            n_samples = len(teff_samples)
+            
 
             masses = np.full(n_samples, np.nan)
 
@@ -4132,6 +4306,14 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
             Scaling_minus=float(result[iii+1].split("\t")[1])
             Scaling_plus=float(result[iii+1].split("\t")[2])
             found_out_scaling=True
+        elif "BBT" in linenew:
+            BBT_med=float(result[iii+1].split("\t")[0])
+            BBT_minus=float(result[iii+1].split("\t")[1])
+            BBT_plus=float(result[iii+1].split("\t")[2])
+        elif "BBR" in linenew:
+            BBR_med=float(result[iii+1].split("\t")[0])
+            BBR_minus=float(result[iii+1].split("\t")[1])
+            BBR_plus=float(result[iii+1].split("\t")[2])
 
 
 
@@ -4180,9 +4362,28 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
             if starType1_is_DA:      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR)
             elif starType1=="DBA" or starType1=="DC"  or starType1=="DB":   R1 = get_MTR_DB(T1_med, logg=logg1_med)
         else: Scaling_med=forced_Scaling
+        
+        if IDX_R>=0: R1 = R_med
     
     else:
         Scaling_med = 1
+    
+    
+    if want_extraBB:
+        if ignore_absolute_flux_phot: parallax_med=0
+        bb1 = models.BlackBody(temperature=BBT_med*u.K)
+        BBwlgrid=nplinspace(theminww, themaxww, 50000)
+        spectrumBB = bb1(BBwlgrid * u.AA)  #power / [area × solid angle × frequency].
+        spectrumBB *= np_pi  * u.sr * (BBR_med*696340000)**2
+        if fit_phot_SED:
+            spectrumBB /= (1000/parallax_med*3.086e+16)**2     #  power / frequency
+        
+        spectrumBB_Jy = spectrumBB.to("Jy", u.spectral_density(wav=BBwlgrid*u.AA)).value
+        spectrumBB_Jy *= ext.extinguish(BBwlgrid*u.AA, Ebv=reddening_Ebv)
+        spectrumBB = spectrumBB.to("erg/(s cm2 Hz)", u.spectral_density(wav=BBwlgrid*u.AA)).value
+        spectrumBB *= ext.extinguish(BBwlgrid*u.AA, Ebv=reddening_Ebv)
+        constraintsBB=[BBwlgrid, spectrumBB_Jy]
+    else: spectrumBB=0; constraintsBB=0
 
 
 
@@ -4215,12 +4416,15 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
     # if relevant, plot the photometric solution
     if fit_phot_SED:
         if ignore_absolute_flux_phot: parallax_med=0
-        if starType1_is_DA or starType1=="DB" or starType1=="DC" or starType1=="ELM":
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, T1_med, logg1_med, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=R1, parallax=parallax_med, red=reddening_Ebv, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
-        elif starType1=="DBA":
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med, min_wl=theminww, max_wl=themaxww,starType1=starType1, R1=R1, parallax=parallax_med, red=reddening_Ebv, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
-        elif starType1.startswith("sd"):
-            smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med, min_wl=theminww, max_wl=themaxww,starType1=starType1, R1=R_med, parallax=parallax_med, red=reddening_Ebv, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
+        
+        if star1_DA_DB_DC_ELM:
+            H_over_He_values_star1, HoverHe1_value = None, None
+        elif starType1=="DBA" or starType1.startswith("sd"):
+            H_over_He_values_star1, HoverHe1_value = HoverHe1_N, HoverHe1_med
+        
+        smeared_wl, smeared_flux = Fit_phot.fit_phot_SED_single(Grav1_N, wl_all1_N, flux1_N, Teff1_N, H_over_He_values_star1, T1_med, logg1_med, HoverHe1_value, min_wl=theminww, max_wl=themaxww, starType1=starType1, R1=R1, parallax=parallax_med, red=reddening_Ebv, extraflux=constraintsBB, ignore_absolute_flux_phot=ignore_absolute_flux_phot, extinction_law = ext)
+        
+        
         
         
         if ignore_absolute_flux_phot:
@@ -4282,9 +4486,12 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
             key = (ref_wl, cut_limits_min, cut_limits_max)
             if key not in dict_model_spec:
                 if starType1.startswith("D")  or starType1.startswith("sd") or starType1=="ELM":
-                    if starType1_is_DA or starType1=="DB" or starType1=="DC" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+                    if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
                     elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
                     elif starType1.startswith("sd"): model_wl1, model_spectrum_star1 = return_model_spectrum_subdwarf(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
+                    
+                    if want_extraBB:
+                        model_spectrum_star1 += interp(model_wl1, BBwlgrid, spectrumBB)
                 
                     dict_model_spec[key] = [model_wl1, model_spectrum_star1]
                 
@@ -4318,8 +4525,8 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
             
                 
             # Smear to the resolution desired
-            ##interparmodel = convolve(model_spectrum_star1, Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])), boundary = 'extend')
-            #kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+            ##interparmodel = convolve(model_spectrum_star1, Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548), boundary = 'extend')
+            #kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
             #interparmodel = correlate1d(model_spectrum_star1, kern_array/kern_array.sum(), mode="nearest")
             
             
@@ -4329,7 +4536,7 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
                 key = (ref_wl, inp_resolution, model_wl1[10], model_wl1[9])
             
                 if key not in KERNEL_CACHE:
-                    kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+                    kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                     KERNEL_CACHE[key] =  kern_array/kern_array.sum() # need to normalise to preserve flux. astropy does this automatically 
                 
                 convolved_for_this_ref_wl[(ref_wl, inp_resolution)] = correlate1d(model_spectrum_star1, KERNEL_CACHE[key], mode="nearest")
@@ -4492,7 +4699,7 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
                 
                 key = (ref_wl, cut_limits_min, cut_limits_max)
                 if key not in dict_model_spec:
-                    if starType1_is_DA or starType1=="DB" or starType1=="DC" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+                    if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
                     elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
                     elif starType1.startswith("sd"):  model_wl1, model_spectrum_star1 = return_model_spectrum_subdwarf(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
                     
@@ -4509,14 +4716,14 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
 
 
                 # Smear to the resolution desired
-                #interparmodel = convolve(model_spectrum_star1, Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])), boundary = 'extend')
+                #interparmodel = convolve(model_spectrum_star1, Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548), boundary = 'extend')
                 
                 
                 if (ref_wl, inp_resolution) not in convolved_for_this_ref_wl:
                     key = (ref_wl, inp_resolution, model_wl1[10], model_wl1[9])
                 
                     if key not in KERNEL_CACHE:
-                        kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+                        kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                         KERNEL_CACHE[key] =  kern_array/kern_array.sum() # need to normalise to preserve flux. astropy does this automatically 
                     
                     convolved_for_this_ref_wl[(ref_wl, inp_resolution)] = correlate1d(model_spectrum_star1, KERNEL_CACHE[key], mode="nearest")
@@ -4526,7 +4733,7 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
                 
                 
                 
-                #kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+                #kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
                 #interparmodel = correlate1d(model_spectrum_star1, kern_array/kern_array.sum(), mode="nearest")
                 
                 try:
@@ -4694,12 +4901,12 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
                 #ax.scatter(0,1,alpha=0, label="V$_2$ = " + str(np.round(rv_med2,1)) +"\,$\pm$\,"+ str(np.round(max(rv_med2_max,-1*rv_med2_min),1)) + "\,km\,s$^{-1}$")
             
             
-                ax.scatter(0,1,alpha=0, label="T$_1$ = " + str(int(np.round(T1_med,-1))) + "\,K")
-                ax.scatter(0,1,alpha=0, label="$\log$(g$_1$) = " + str(np.round(logg1_med,2)))
+                ax.scatter(0,1,alpha=0, label="T$_1$ = " + str(int(np.round(T1_med,-1))) + r"\,K")
+                ax.scatter(0,1,alpha=0, label=r"$\log$(g$_1$) = " + str(np.round(logg1_med,2)))
                 if rv_med1<0:
-                    ax.scatter(0,1,alpha=0, label="V$_1$ = $-$" + str(np.abs(np.round(rv_med1,1)))+"\,km\,s$^{-1}$")
+                    ax.scatter(0,1,alpha=0, label="V$_1$ = $-$" + str(np.abs(np.round(rv_med1,1)))+r"\,km\,s$^{-1}$")
                 else:
-                    ax.scatter(0,1,alpha=0, label="V$_1$ = +" + str(np.round(rv_med1,1))+"\,km\,s$^{-1}$")
+                    ax.scatter(0,1,alpha=0, label="V$_1$ = +" + str(np.round(rv_med1,1))+r"\,km\,s$^{-1}$")
             
         
                 ax.set_xlabel(r"$\lambda$ [\AA]");   ax.set_ylabel("Relative flux")
@@ -4716,7 +4923,7 @@ if sys_arg1=="ATM" or sys_arg1=="plotOnly" or arg1_is_photometry_only:
             
             
                 if float(l[0].split("=")[-1].split("\\")[0])<10000 and float(l[3].split("=")[-1].split("\\")[0])>10000:
-                    l[0] = l[0].split("=")[0] + "=\,\,\,  " + l[0].split("=")[1]
+                    l[0] = l[0].split("=")[0] + r"=\,\,\,  " + l[0].split("=")[1]
             
                 if l[1][-2]==".":
                     l[1]=l[1]+"0"
