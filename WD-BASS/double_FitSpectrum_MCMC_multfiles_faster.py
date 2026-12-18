@@ -17,9 +17,8 @@ from scipy.optimize import curve_fit
 from numpy import amin as npamin, amax as npamax, unique as npunique, argwhere as npargwhere, loadtxt as nploadtxt, linspace as nplinspace, pi as np_pi, inf as np_inf, sin as np_sin, square as np_square, sqrt as npsqrt, mean as npmean, power as np_power, sum as npsum
 from dust_extinction.parameter_averages import G23
 ext = G23(Rv=3.1)
-from mpi4py.MPI import COMM_WORLD
 from functools import partial
-from scipy.ndimage import convolve1d
+#from scipy.ndimage import convolve1d
 from scipy.ndimage import correlate1d
 minus_npinf = -np.inf
 if os.environ['WD_BASS_INSTALL_DIR'] == "/home/james/python_scripts_path/dwd_fit_package/": JM_environment=True
@@ -28,6 +27,7 @@ getcwd = os.getcwd()
 sys_args = sys.argv
 
 if sys_args[1]=="ATM" or sys_args[1]=="photometry_only":
+    from mpi4py.MPI import COMM_WORLD
     comm = COMM_WORLD
     rank = comm.Get_rank()
 else: rank=1
@@ -406,10 +406,18 @@ if fit_phot_SED:
         }
     sedfilter, sed_wl, sedflux, sedfluxe = [], [], [], []
     try: 
-        extFilters = config_info["extFilters"]
-        extFluxJy = config_info["extFluxJy"]
-        extFluxErrJy = config_info["extFluxJy"]
-        if len(extFilters)<1: raise ValueError
+        try:
+            extFilters = config_info["External_Filter"]
+            External_AB_mag = np.asarray(config_info["External_AB_mag"]).astype(float)
+            External_AB_mag_err = np.asarray(config_info["External_AB_mag_err"]).astype(float)
+            External_Flux_Jy=10**(23-(External_AB_mag+48.594)/2.5)  #  erg/cm2/s/Hz
+            External_Flux_Jy_err=npsqrt(  ((-(0.9210340371976184*10**((External_AB_mag+243/5)*-0.4+23)))*External_AB_mag_err)**2   )
+            if len(extFilters)<1: raise ValueError
+        except:
+            extFilters = config_info["External_Filter"]
+            External_Flux_Jy = np.asarray(config_info["External_Flux_Jy"]).astype(float)
+            External_Flux_Jy_err = np.asarray(config_info["External_Flux_Jy_err"]).astype(float)
+            if len(extFilters)<1: raise ValueError
     
     except:
 
@@ -842,10 +850,10 @@ def linear_fit(x, y):
     """
     n = x.size
 
-    sum_x = np.sum(x)
-    sum_y = np.sum(y)
-    sum_xx = np.sum(x * x)
-    sum_xy = np.sum(x * y)
+    sum_x = npsum(x)
+    sum_y = npsum(y)
+    sum_xx = npsum(x * x)
+    sum_xy = npsum(x * y)
 
     denom = n * sum_xx - sum_x * sum_x
 
@@ -892,7 +900,7 @@ for files, normaliseHa, cut_Ha, ref_wl in zip(input_files, normaliseHa_all, cut_
                 
                 mask_JM = bitmask==0 # get rid of all bad bitmask points
                 wl_data, flux_data, ivar_data = wl_data[mask_JM], flux_data[mask_JM], ivar_data[mask_JM]
-                snr = flux_data * np.sqrt(ivar_data)
+                snr = flux_data * npsqrt(ivar_data)
             
                 
                 flux_data*=1E-17
@@ -1408,7 +1416,7 @@ if (starType1.startswith("D") and starType2.startswith("D")) or (starType1.start
                     
                     
                     used_RV_boundaries.append(arvBounds2)
-                else:   
+                else:
                     if rank==1:   print("ignoring entry of index (zero-indexed) ", i, " as a separate set of RVs, it is paired with the RV of index ", arv)
         
     elif isinstance(forced_P0, float) and isinstance(forced_T0, float):
@@ -1417,7 +1425,7 @@ if (starType1.startswith("D") and starType2.startswith("D")) or (starType1.start
             ndim+=1
             
             # this is for corner plotting
-            #try:     
+            #try:
             p0range = np.concatenate((p0range, np.array([p0K1])))
             #except:  p0range = np.array([p0K1])
             p0labels = np.append(p0labels,"K1")
@@ -2233,8 +2241,22 @@ def two_unique_values(arr):
     if v0 < v1:   return v0, v1
     else:         return v1, v0
 
+
 @njit
-def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, temperature_star, logg_star, Ts_Gs_unique=None):
+def make_grid_finer(wl_grid, ref_wl, model_spectrum):
+    delta_wl_max_min = wl_grid[-1] - wl_grid[0]  # because I did npunique above, the wl_grid is ordered, so the first element is the min and the last element is the max 
+    
+    if ref_wl>6500:     fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*50)) # 0.02AA spacing
+    elif ref_wl>4500:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*33)) # 0.03AA spacing
+    elif ref_wl>4200:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*20)) # 0.05AA spacing
+    else:               fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*10)) # 0.1AA spacing
+    
+    return fine_grid, interp(fine_grid, wl_grid, model_spectrum)
+
+
+
+@njit
+def return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, temperature_star, logg_star, Ts_Gs_unique=None):
     if ref_wl>6000:    excess_slack=9.85 # angstroms to allow variation with RV of star. Here, Halpha goes +-450kms-1. Increase this if RV diff larger (remember you need some excess for convolution)
     else:  excess_slack=7.3 # angstroms to allow variation with RV of star. Here, Hbeta goes +-450kms-1. Increase this if RV diff larger (remember you need some excess for convolution)
     
@@ -2242,24 +2264,6 @@ def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, 
     Grav_N_N = Grav1_N[mask_logg_wl];   flux_N_N=flux1_N[mask_logg_wl];    Teff_N_N=Teff1_N[mask_logg_wl]  #  ; wl_all_N_N=wl_all1_N[mask_logg_wl]
     
     wl_grid = npunique(wl_all1_N[mask_logg_wl])
-    
-    # interpolate for a model at the reference wavelength with this mcmc interation
-    #wl_grid, unique_Ts, unique_Gs = npunique(wl_all_N_N), npunique(Teff_N_N), npunique(Grav_N_N)
-    #T0, T1 = unique_Ts
-    #G0, G1 = unique_Gs
-    #maskT0 = Teff_N_N==unique_Ts[0]
-    #maskT1 = Teff_N_N==unique_Ts[1]
-    #maskG0 = Grav_N_N==unique_Gs[0]
-    #maskG1 = Grav_N_N==unique_Gs[1]
-    #ffffsss1 = flux_N_N[maskT0 & maskG0]
-    #ffffsss2 = flux_N_N[maskT0 & maskG1]
-    #ffffsss3 = flux_N_N[maskT1 & maskG0]
-    #ffffsss4 = flux_N_N[maskT1 & maskG1]
-    
-    #try:
-    #    model_spectrum = (flux_N_N[maskT0 & maskG0] * (unique_Ts[1] - temperature_star) * (unique_Gs[1] - logg_star) +           flux_N_N[maskT1 & maskG0] * (temperature_star - unique_Ts[0]) * (unique_Gs[1] - logg_star) +            flux_N_N[maskT0 & maskG1] * (unique_Ts[1] - temperature_star) * (logg_star - unique_Gs[0]) +            flux_N_N[maskT1 & maskG1] * (temperature_star - unique_Ts[0]) * (logg_star - unique_Gs[0])           ) / ((unique_Ts[1] - unique_Ts[0]) * (unique_Gs[1] - unique_Gs[0]))
-    #except:    raise ValueError(unique_Ts, unique_Gs, unique_Ts[0], unique_Ts[1], unique_Gs[0], unique_Gs[1], len(flux_N_N[maskT0 & maskG0]), len(flux_N_N[maskT0 & maskG1]), len(flux_N_N[maskT1 & maskG0]), len(flux_N_N[maskT1 & maskG1]), tereturn_model_spectrum_DAmperature_star, logg_star)
-    
     
     
     if Ts_Gs_unique is not None:
@@ -2274,25 +2278,14 @@ def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, 
     maskT1 = Teff_N_N==T1
     maskG0 = Grav_N_N==G0
     maskG1 = Grav_N_N==G1
-    #ffffsss1 = flux_N_N[maskT0 & maskG0]
-    #ffffsss2 = flux_N_N[maskT0 & maskG1]
-    #ffffsss3 = flux_N_N[maskT1 & maskG0]
-    #ffffsss4 = flux_N_N[maskT1 & maskG1]
     
     model_spectrum = (flux_N_N[maskT0 & maskG0] * (T1 - temperature_star) * (G1 - logg_star) +           flux_N_N[maskT1 & maskG0] * (temperature_star - T0) * (G1 - logg_star) +            flux_N_N[maskT0 & maskG1] * (T1 - temperature_star) * (logg_star - G0) +            flux_N_N[maskT1 & maskG1] * (temperature_star - T0) * (logg_star - G0)           ) / ((T1 - T0) * (G1 - G0))
     
 
+    fine_grid, model_spectrum = make_grid_finer(wl_grid, ref_wl, model_spectrum)
+    return fine_grid, model_spectrum
+    
 
-    delta_wl_max_min = wl_grid[-1] - wl_grid[0]  # because I did npunique above, the wl_grid is ordered, so the first element is the min and the last element is the max 
-    
-    if ref_wl>6500:     fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*50)) # 0.02AA spacing
-    elif ref_wl>4500:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*33)) # 0.03AA spacing
-    elif ref_wl>4200:   fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*20)) # 0.05AA spacing
-    else:               fine_grid=nplinspace(wl_grid[0],wl_grid[-1],int((delta_wl_max_min)*10)) # 0.1AA spacing
-    
-    
-    return fine_grid, interp(fine_grid, wl_grid, model_spectrum)
-    
 
 if starType1=="DBA" or starType2=="DBA":
     #@njit
@@ -2360,9 +2353,6 @@ if RV_in_labels:
             break
 
 
-
-
-
 PARAM_IDX = {
     "T1":        param_index.get("T1"),
     "logg1":     param_index.get("logg1"),
@@ -2387,6 +2377,7 @@ IDX_HoverHe1  = PARAM_IDX["H/He1"];  IDX_HoverHe2  = PARAM_IDX["H/He2"];
 IDX_K1        = PARAM_IDX["K1"];     IDX_K2        = PARAM_IDX["K2"];      IDX_Vg1       = PARAM_IDX["Vg1"];    IDX_Vg2       = PARAM_IDX["Vg2"]
 IDX_Scaling   = PARAM_IDX["Scaling"]; IDX_Parallax  = PARAM_IDX["Parallax"];  IDX_R         = PARAM_IDX["R"]
 IDX_Dummy     = PARAM_IDX["Dummy"];  IDX_BBT       = PARAM_IDX["BBT"];     IDX_BBR       = PARAM_IDX["BBR"]
+
 
 if IDX_T1 is None: IDX_T1=-1
 if IDX_T2 is None: IDX_T2=-1
@@ -2482,7 +2473,7 @@ def lnprior(theta, arguments):
     
     if not (isinstance(forced_P0, float) and isinstance(forced_T0, float)):
         if not "RV" in p0labels[-1]:
-            RV=theta[num_start_RVs:num_end_RVs];  Scaling=theta[-1]
+            RV=theta[num_start_RVs:num_end_RVs];  Scaling=theta[IDX_Scaling]
         else:                     RV=theta[num_start_RVs:]
         
         
@@ -2535,12 +2526,15 @@ def lnprior(theta, arguments):
             if not p0Vgamma2[0] < mcmc_Vgamma2 < p0Vgamma2[1]:    return minus_npinf
     
     if IDX_Parallax>=0:
+        if theta[IDX_Parallax]<=0: return minus_npinf
         return np.log(1.0/(npsqrt(2*np_pi)*plax_unc))-0.5*(theta[IDX_Parallax]-plax)**2/plax_unc**2
     return 0.0
     
     
 
 KERNEL_CACHE={}
+star1_DA_DB_DC_ELM = starType1=="DA" or starType1=="DB" or starType1=="DC" or starType1=="ELM"
+star2_DA_DB_DC_ELM = starType2=="DA" or starType2=="DB" or starType2=="DC" or starType2=="ELM"
 def lnlike(theta, arguments):
     input_files, share_rv, reference_wl, cut_Ha_all, normaliseHa_all, normalised_wavelength, normalised_flux, normalised_err,  inp_resolution, used_RV_boundaries, HJD_values, sigma_clip, the_unique_wavelengths, spec1wl, spec1flux, spec2wl, spec2flux, inputScaling = arguments
     if type(input_files)==np.str_:
@@ -2601,20 +2595,19 @@ def lnlike(theta, arguments):
     
     if (forced_Scaling=="WD" or forced_Scaling=="ELM") and inputScaling==None:
         if starType1=="DA":     R1 = get_MTR(T1, logg=logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
+        elif starType1=="ELM":  R1 = get_MTR(T1, logg=logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
         elif starType1=="DBA" or starType1=="DB" or starType1=="DC":
             R1 = get_MTR_DB(T1, logg=logg1)
             #### This only applies if Camisassa grid is being used
             #if logg1<7.7529337 or logg1>8.6700679: raise ValueError("logg1=", logg2, "Min/max Bounds of logg for DB scaling is 7.7796246 and 8.6700679. If your logg is close to this, consider restricting p0logg further or turning off WD scaling")
-        elif starType1=="ELM":
-            R1 = get_MTR(T1, logg=logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
+        
         
         if starType2=="DA":     R2 = get_MTR(T2, logg=logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+        elif starType2=="ELM":  R2 = get_MTR(T2, logg=logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
         elif starType2=="DBA"  or starType2=="DB" or starType2=="DC":
             R2 = get_MTR_DB(T2, logg=logg2)
             #### This only applies if Camisassa grid is being used
             #if logg2<7.7529337 or logg2>8.6700679: raise ValueError("logg2=", logg2, "Min/max Bounds of logg for DB scaling is 7.7796246 and 8.6700679. If your logg is close to this, consider restricting p0logg further or turning off WD scaling")
-        elif starType2=="ELM":
-            R2 = get_MTR(T2, logg=logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
         Scaling= (R1**2/R2**2)
         
         if np.isnan(R1): raise ValueError(T1, logg1)
@@ -2625,32 +2618,28 @@ def lnlike(theta, arguments):
     
     
     if not (isinstance(forced_P0, float) and isinstance(forced_T0, float)):
-        if not "RV" in p0labels[-1]:
-            RV=theta[num_start_RVs:num_end_RVs];  Scaling=theta[-1]
-        else:                     RV=theta[num_start_RVs:]
+        if not "RV" in p0labels[-1]:   RV=theta[num_start_RVs:num_end_RVs];  Scaling=theta[IDX_Scaling]
+        else:                          RV=theta[num_start_RVs:]
     else:
-        if forced_Scaling==False: Scaling=theta[-1]
+        if forced_Scaling==False: Scaling=theta[IDX_Scaling]
     
     
     
     if fit_phot_SED:
-        if (starType1=="DA" and starType2=="DA") or (starType1=="ELM" and starType2=="ELM"):
-            if pier_or_antoine=="pier3Dphot_antoine1Dspec" and (starType1=="DA" and starType2=="DA"):
-                smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(photGrav1_N, photwl_all1_N, photflux1_N, photTeff1_N, None, photGrav2_N, photwl_all2_N, photflux2_N, photTeff2_N, None, T1, logg1, None, T2, logg2, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-            else:
-                try:
-                    smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1, logg1, None, T2, logg2, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-                except: raise ValueError(T1, logg1, T2, logg2, len(Teff1_N), len(Grav1_N), len(Teff2_N), len(Grav2_N))
-        elif starType1=="DA" and starType2=="DBA":
-            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, HoverHe2_N, T1, logg1, None, T2, logg2, HoverHe2, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-        elif starType1=="DBA" and starType2=="DA":
-            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1, logg1, HoverHe1, T2, logg2, None, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-        elif starType1=="DBA" and starType2=="DBA":
-            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, Grav2_N, wl_all2_N, flux2_N, Teff2_N, HoverHe2_N, T1, logg1, HoverHe1, T2, logg2, HoverHe2, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-        elif (starType1=="DA" and starType2=="DC") or (starType1=="DC" and starType2=="DA") or (starType1=="DA" and starType2=="DB") or (starType1=="DB" and starType2=="DA"):
-            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1, logg1, None, T2, logg2, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
-        
+        if (starType1=="DA" and starType2=="DA") and pier_or_antoine=="pier3Dphot_antoine1Dspec":
+            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(photGrav1_N, photwl_all1_N, photflux1_N, photTeff1_N, None, photGrav2_N, photwl_all2_N, photflux2_N, photTeff2_N, None, T1, logg1, None, T2, logg2, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
+        else:
+            if star1_DA_DB_DC_ELM:
+                H_over_He_values_star1, HoverHe1_value = None, None
+            elif starType1=="DBA":
+                H_over_He_values_star1, HoverHe1_value = HoverHe1_N, HoverHe1
             
+            if star2_DA_DB_DC_ELM:
+                H_over_He_values_star2, HoverHe2_value = None, None
+            elif starType2=="DBA":
+                H_over_He_values_star2, HoverHe2_value = HoverHe2_N, HoverHe2
+            
+            smeared_wl, smeared_flux, star1flux, star2flux = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, H_over_He_values_star1, Grav2_N, wl_all2_N, flux2_N, Teff2_N, H_over_He_values_star2, T1, logg1, HoverHe1_value, T2, logg2, HoverHe2_value, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=mcmc_parallax, red=reddening_Ebv, return_indiv_stars="forSpectrum", extinction_law = ext)
             
         
         rchisq_phot, chisq_phot = Fit_phot.process_photometry_in_each_pb(smeared_wl, smeared_flux, sedfilter, sed_wl, sedflux, sedfluxe, filter_dict=filter_dict, theminww_plot=theminww+50, themaxww_plot=themaxww+50, return_points_for_phot_model=False, need_air_to_vac_conversion=need_air_to_vac)
@@ -2675,26 +2664,26 @@ def lnlike(theta, arguments):
     
     
     
-    if starType1=="DA":
+    if starType1=="DA" or starType1=="ELM":
         _T0, _T1 = two_unique_values(Teff1_N)
         _G0, _G1 = two_unique_values(Grav1_N)
         star1_Ts_Gs = [_T0, _T1, _G0, _G1]
         if not no_need_to_recompute: # here I make the grid smaller so that only the areas covered by the normalised spectral lines (with 10A excess for each line) is considered
-            Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids_normspec(T1, logg1)
-    if starType2=="DA":
+            if starType1=="DA": Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids_normspec(T1, logg1)
+            elif starType1=="ELM": Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_ELMgrids(T1, logg1)
+    if starType2=="DA"  or starType2=="ELM":
         _T0, _T1 = two_unique_values(Teff2_N)
         _G0, _G1 = two_unique_values(Grav2_N)
         star2_Ts_Gs = [_T0, _T1, _G0, _G1]
         if not no_need_to_recompute: # here I make the grid smaller so that only the areas covered by the normalised spectral lines (with 10A excess for each line) is considered
-            Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_DAgrids_normspec(T2, logg2)
+            if starType2=="DA": Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_DAgrids_normspec(T2, logg2)
+            elif starType2=="ELM": Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_ELMgrids(T2, logg2)
     
     
     for ref_wl in the_unique_wavelengths:
         mask_ref_wl = reference_wl==ref_wl
         ref_wl_cut_lims_min, ref_wl_cut_lims_max = cut_Ha_all[mask_ref_wl].T
         cut_wl_min, cut_wl_max = npamin(ref_wl_cut_lims_min), npamax(ref_wl_cut_lims_max)
-        
-        
         
         if no_need_to_recompute:
             if fit_phot_SED:
@@ -2704,12 +2693,16 @@ def lnlike(theta, arguments):
                 mask1 =  (spec1wl>ref_wl+cut_wl_min-10) & (spec1wl<ref_wl+cut_wl_max+10)
                 mask2 =  (spec2wl>ref_wl+cut_wl_min-10) & (spec2wl<ref_wl+cut_wl_max+10)
                 model_wl1, model_wl2, model_spectrum_star1, model_spectrum_star2 = spec1wl[mask1], spec2wl[mask2], spec1flux[mask1], star2flux[mask2]
+            
+            
+            if starType1=="DA" or starType1=="ELM":   model_wl1, model_spectrum_star1 = make_grid_finer(model_wl1, ref_wl, model_spectrum_star1)
+            if starType2=="DA" or starType2=="ELM":   model_wl2, model_spectrum_star2 = make_grid_finer(model_wl2, ref_wl, model_spectrum_star2)
                 
         else:
-            if starType1=="DA" or starType1=="DC" or starType1=="DB" or starType1=="ELM":  model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, T1, logg1, Ts_Gs_unique=star1_Ts_Gs)
+            if star1_DA_DB_DC_ELM:  model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, T1, logg1, Ts_Gs_unique=star1_Ts_Gs)
             elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_wl_min, cut_wl_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1)
             
-            if starType2=="DA" or starType2=="DC" or starType2=="DB" or starType2=="ELM":  model_wl2, model_spectrum_star2 = return_model_spectrum_DA(wl_all2_N, ref_wl, cut_wl_min, cut_wl_max, Grav2_N, flux2_N, Teff2_N, T2, logg2, Ts_Gs_unique=star2_Ts_Gs)
+            if star2_DA_DB_DC_ELM:  model_wl2, model_spectrum_star2 = return_model_spectrum_Billinear(wl_all2_N, ref_wl, cut_wl_min, cut_wl_max, Grav2_N, flux2_N, Teff2_N, T2, logg2, Ts_Gs_unique=star2_Ts_Gs)
             elif starType2=="DBA": model_wl2, model_spectrum_star2 = return_model_spectrum_DBA(wl_all2_N, ref_wl, cut_wl_min, cut_wl_max, Grav2_N, flux2_N, Teff2_N, HoverHe2_N, T2, logg2, HoverHe2)
         
         
@@ -2767,7 +2760,7 @@ def lnlike(theta, arguments):
             
             key = (ref_wl, inp_resolution, model_wl2[10], model_wl2[9])
             if key not in KERNEL_CACHE:
-                kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])).array
+                kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9]) / 2.3548).array
                 KERNEL_CACHE[key] =  kern_array/kern_array.sum() # need to normalise to preserve flux. astropy does this automatically
             
             # Smear to the resolution desired
@@ -2796,7 +2789,7 @@ def lnlike(theta, arguments):
             
             
             if sigclipspec!=-1:
-                resid = normalised_flux-(interparr)
+                resid = normalised_flux - interparr
                 resid_in_sig = resid/np.std(np.abs(resid[desired_range]))
                 
                 clip_mask = (np.abs(resid_in_sig[desired_range])>sigclipspec) & ((normalised_wavelength[desired_range] > ref_wl+5) | (normalised_wavelength[desired_range] < ref_wl-5))
@@ -2806,7 +2799,7 @@ def lnlike(theta, arguments):
             if continuum_normalisation:
                 #off = polyfit(normalised_wavelength[desired_range][~clip_mask], normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask], w=1/normalised_err[desired_range][~clip_mask], deg=0)[0]
                 w_=1/np_square(normalised_err[desired_range][~clip_mask])
-                off = np.sum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / np.sum(w_)
+                off = npsum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / npsum(w_)
             else: off=0
             
             
@@ -3067,9 +3060,9 @@ def lnlike_gauss_lorentz(theta, arguments):
             
             
             # Smear to the resolution desired
-            kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])).array
+            kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9]) / 2.3548).array
             kern_array /= kern_array.sum()
-            interparr = convolve1d(interparr, kern_array, mode = 'nearest')
+            interparr = correlate1d(interparr, kern_array, mode = 'nearest')
             interparr = interp(normalised_wavelength, model_wl2, interparr)
                 
             
@@ -3089,7 +3082,7 @@ def lnlike_gauss_lorentz(theta, arguments):
             
             desired_range = (normalised_wavelength>ref_wl+modelHa_min)  &  (normalised_wavelength<ref_wl+modelHa_max)
             if sigclipspec!=-1:
-                resid = normalised_flux-(interparr)
+                resid = normalised_flux - interparr
                 resid_in_sig = resid/np.std(np.abs(resid[desired_range]))
                 
                 clip_mask = (np.abs(resid_in_sig[desired_range])>sigclipspec) & ((normalised_wavelength[desired_range] > ref_wl+5) | (normalised_wavelength[desired_range] < ref_wl-5))
@@ -3099,7 +3092,7 @@ def lnlike_gauss_lorentz(theta, arguments):
             
             #off = polyfit(normalised_wavelength[desired_range][~clip_mask], normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask], w=1/normalised_err[desired_range][~clip_mask], deg=0)[0]
             w_=1/np.square(normalised_err[desired_range][~clip_mask])
-            off = np.sum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / np.sum(w_)
+            off = npsum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / npsum(w_)
             
             
             ## Now on to calculating chisq
@@ -3331,9 +3324,9 @@ def lnlike_quad_lorentz(theta, arguments):
             
             
             # Smear to the resolution desired
-            kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])).array
+            kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])  /  2.3548).array
             kern_array /= kern_array.sum()
-            interparr = convolve1d(interparr, kern_array, mode = 'nearest')
+            interparr = correlate1d(interparr, kern_array, mode = 'nearest')
             interparr = interp(normalised_wavelength, model_wl2, interparr)
                 
             
@@ -3376,7 +3369,7 @@ def lnlike_quad_lorentz(theta, arguments):
             
             desired_range = (normalised_wavelength>ref_wl+modelHa_min)  &  (normalised_wavelength<ref_wl+modelHa_max)
             if sigclipspec!=-1:
-                resid = normalised_flux-(interparr)
+                resid = normalised_flux - interparr
                 resid_in_sig = resid/np.std(np.abs(resid[desired_range]))
                 
                 clip_mask = (np.abs(resid_in_sig[desired_range])>sigclipspec) & ((normalised_wavelength[desired_range] > ref_wl+5) | (normalised_wavelength[desired_range] < ref_wl-5))
@@ -3386,7 +3379,7 @@ def lnlike_quad_lorentz(theta, arguments):
             
             #off = polyfit(normalised_wavelength[desired_range][~clip_mask], normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask], w=1/normalised_err[desired_range][~clip_mask], deg=0)[0]
             w_=1/np.square(normalised_err[desired_range][~clip_mask])
-            off = np.sum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / np.sum(w_)
+            off = npsum(w_ * (normalised_flux[desired_range][~clip_mask] - interparr[desired_range][~clip_mask])) / npsum(w_)
             
 
             ## Now on to calculating chisq
@@ -3471,12 +3464,12 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
             if forced_Scaling==False:    Scaling_med = Scaling_med
             elif (forced_Scaling=="WD" or forced_Scaling=="ELM"):
                 if starType1=="DA":     R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
+                elif starType1=="ELM":  R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
                 elif starType1=="DBA" or starType1=="DC" or starType1=="DB":  R1 = get_MTR_DB(T1_med, logg=logg1_med)
-                elif starType1=="ELM":     R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
                 
                 if starType2=="DA":     R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+                elif starType2=="ELM":  R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
                 elif starType2=="DBA" or starType2=="DC" or starType2=="DB":  R2 = get_MTR_DB(T2_med, logg=logg2_med)
-                elif starType2=="ELM":     R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
                 Scaling_med=(R1**2/R2**2)
             else: Scaling_med=forced_Scaling
                 
@@ -3519,9 +3512,9 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
     cut_limits_min, cut_limits_max = npamin(cut_Ha_all.T), npamax(cut_Ha_all.T)
     
     if starType1.startswith("D") or starType2.startswith("D"):
-        if starType1=="DA" or starType1=="DC" or starType1=="DB" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+        if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
         elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
-        if starType2=="DA" or starType2=="DC" or starType2=="DB" or starType2=="ELM": model_wl2, model_spectrum_star2 = return_model_spectrum_DA(wl_all2_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
+        if star2_DA_DB_DC_ELM: model_wl2, model_spectrum_star2 = return_model_spectrum_Billinear(wl_all2_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
         elif starType2=="DBA": model_wl2, model_spectrum_star2 = return_model_spectrum_DBA(wl_all2_N, desired_wl, cut_limits_min-20, cut_limits_max+20, Grav2_N, flux2_N, Teff2_N, HoverHe2_N, T2_med, logg2_med, HoverHe2_med)
         
         model_spectrum_star1*=Scaling_med
@@ -3626,8 +3619,8 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
                 resAA = desired_refwl/inp_resolution
                 
                 
-                smear_model_spectrum_star1 = convolve(spec1, Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])), boundary = 'extend')
-                smear_model_spectrum_star2 = convolve(spec2, Gaussian1DKernel(stddev=0.5*resAA/(wl2[10]-wl2[9])), boundary = 'extend')
+                smear_model_spectrum_star1 = convolve(spec1, Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548), boundary = 'extend')
+                smear_model_spectrum_star2 = convolve(spec2, Gaussian1DKernel(stddev=resAA/(wl2[10]-wl2[9])  /  2.3548), boundary = 'extend')
                 
                 smear_model_spectrum_star1 = interp(wl1, wl1+wl_RV1, smear_model_spectrum_star1)
                 smear_model_spectrum_star2 = interp(wl1, wl2+wl_RV2, smear_model_spectrum_star2)
@@ -3644,8 +3637,8 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
                 interparr = interp(normalised_wavelength, wl1, interparr)
                 
                 
-                smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=0.5*resAA/(wl1[10]-wl1[9])), boundary = 'extend')
-                smear_gauss2 = convolve(gauss2, Gaussian1DKernel(stddev=0.5*resAA/(wl2[10]-wl2[9])), boundary = 'extend')
+                smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=resAA/(wl1[10]-wl1[9])  /  2.3548), boundary = 'extend')
+                smear_gauss2 = convolve(gauss2, Gaussian1DKernel(stddev=resAA/(wl2[10]-wl2[9])  /  2.3548), boundary = 'extend')
                 
                 smear_gauss1 = interp(normalised_wavelength, wl1+wl_RV1, smear_gauss1)
                 smear_gauss2 = interp(normalised_wavelength, wl1+wl_RV2, smear_gauss2)
@@ -4018,13 +4011,13 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
             resAA = desired_refwl/inp_resolution
             
             
-            kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])).array
+            kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl1[10]-model_wl1[9])  /  2.3548).array
             kern_array /= kern_array.sum()
-            smear_model_spectrum_star1 = convolve1d(model_spectrum_star1, kern_array, mode = 'nearest')
+            smear_model_spectrum_star1 = correlate1d(model_spectrum_star1, kern_array, mode = 'nearest')
             
-            kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])).array
+            kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])  /  2.3548).array
             kern_array /= kern_array.sum()
-            smear_model_spectrum_star2 = convolve1d(model_spectrum_star2, kern_array, mode = 'nearest')
+            smear_model_spectrum_star2 = correlate1d(model_spectrum_star2, kern_array, mode = 'nearest')
             smear_model_spectrum_star2 = interp(model_wl1, model_wl2, smear_model_spectrum_star2)
             
             
@@ -4033,8 +4026,8 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
                 gauss1 = agauss(model_wl1, A1_med, desired_wl, std_dev1_med)
                 gauss2 = agauss(model_wl2, A2_med, desired_wl, std_dev2_med)
                 
-                smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=0.5*resAA/(model_wl1[10]-model_wl1[9])), boundary = 'extend')
-                smear_gauss2 = convolve(gauss2, Gaussian1DKernel(stddev=0.5*resAA/(model_wl2[10]-model_wl2[9])), boundary = 'extend')
+                smear_gauss1 = convolve(gauss1, Gaussian1DKernel(stddev=resAA/(model_wl1[10]-model_wl1[9])  /  2.3548), boundary = 'extend')
+                smear_gauss2 = convolve(gauss2, Gaussian1DKernel(stddev=resAA/(model_wl2[10]-model_wl2[9])  /  2.3548), boundary = 'extend')
             
             
             
@@ -4304,17 +4297,15 @@ if sys_args[1]=="RV" or sys_args[1]=="RV_gauss" or sys_args[1]=="RV_double_commo
                 print(in_fi)
                 fig, (ax, ax2) = plt.subplots(1,2,gridspec_kw={'width_ratios': [2, 2]})
                 plt.subplots_adjust(wspace=.0)
-                #fine_grid = nplinspace(npamin(normalised_wavelength[clip_mask]), npamax(normalised_wavelength[clip_mask]), 100000)
-                fine_grid = normalised_wavelength
                 if sys_args[1]=="RV_gauss":
-                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(fine_grid, WDmodel(fine_grid, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2, gauss1=smear_gauss1, gauss2=smear_gauss2) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
+                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(normalised_wavelength, WDmodel(normalised_wavelength, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2, gauss1=smear_gauss1, gauss2=smear_gauss2) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
                 else:
-                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(fine_grid, WDmodel(fine_grid, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
+                    ax.plot(normalised_wavelength,  normalised_flux,c='k');    ax.plot(normalised_wavelength, WDmodel(normalised_wavelength, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2) + off, c='orange'); ax.scatter(normalised_wavelength[~clip_mask],  normalised_flux[~clip_mask],c='pink'); ax.scatter(normalised_wavelength[mask_narrow][~clip_mask2],  normalised_flux[mask_narrow][~clip_mask2],c='r')
                 mask_small_region = (normalised_wavelength>desired_refwl-17) & (normalised_wavelength<desired_refwl+17)
                 if sys_args[1]=="RV_gauss":
-                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(fine_grid[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(fine_grid, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2, gauss1=smear_gauss1, gauss2=smear_gauss2)[mask_small_region] + off, c='orange')
+                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(normalised_wavelength, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2, gauss1=smear_gauss1, gauss2=smear_gauss2)[mask_small_region] + off, c='orange')
                 else:
-                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(fine_grid[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(fine_grid, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2)[mask_small_region]  + off, c='orange')
+                    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl,  normalised_flux[mask_small_region],c='k');    ax2.plot(speed_of_light*(normalised_wavelength[mask_small_region]-desired_refwl)/desired_refwl, WDmodel(normalised_wavelength, RV1, RV2, wl1=model_wl1, spec1=smear_model_spectrum_star1, wl2=model_wl2, spec2=smear_model_spectrum_star2)[mask_small_region]  + off, c='orange')
                 ax2.set_yticks([])
                 ax2.axvline(-100,c='grey', ls='dotted')
                 ax2.axvline(100,c='grey', ls='dotted')
@@ -4351,30 +4342,36 @@ elif sys_args[1]=="ATM":
         sys.exit(0)
     print("Starting MCMC")
     
-    if starType1.startswith("D") or starType2.startswith("D") or starType1=="ELM":
-        if forced_teff1!=0 and forced_logg1!=0 and forced_teff2!=0 and forced_logg2!=0 and starType1=="DA" and starType2=="DA":
-            if (starType1=="DA" and starType2=="DA"): 
-                Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids(forced_teff1, forced_logg1)
-                Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_DAgrids(forced_teff2, forced_logg2)
-            elif (starType1=="ELM" and starType2=="ELM"): 
-                Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_ELMgrids(forced_teff1, forced_logg1)
-                Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_ELMgrids(forced_teff2, forced_logg2)
+    if starType1.startswith("D") or starType2.startswith("D") or starType1=="ELM" or starType2=="ELM":
+        if forced_teff1!=0 and forced_logg1!=0 and forced_teff2!=0 and forced_logg2!=0:
+            if starType1=="DA":     Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_DAgrids(forced_teff1, forced_logg1)
+            elif starType1=="ELM":  Grav1_N, wl_all1_N, flux1_N, Teff1_N = return_ELMgrids(forced_teff1, forced_logg1)
+            else: raise ValueError("NEED TO ADD THIS CODE")
             
-            model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, forced_teff1, forced_logg1)
-            model_wl2, model_spectrum_star2 = return_model_spectrum_DA(wl_all2_N, 5000, -5000, 5000, Grav2_N, flux2_N, Teff2_N, forced_teff2, forced_logg2)
+            if starType2=="DA":     Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_DAgrids(forced_teff2, forced_logg2)
+            elif starType2=="ELM":  Grav2_N, wl_all2_N, flux2_N, Teff2_N = return_ELMgrids(forced_teff2, forced_logg2)
+            else: raise ValueError("NEED TO ADD THIS CODE")
             
-            if starType1=="ELM":
-                R1 = get_MTR(forced_teff1, logg=forced_logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
-            else:
+            if star1_DA_DB_DC_ELM:   model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, 5000, -5000, 5000, Grav1_N, flux1_N, Teff1_N, forced_teff1, forced_logg1)
+            if star2_DA_DB_DC_ELM:   model_wl2, model_spectrum_star2 = return_model_spectrum_Billinear(wl_all2_N, 5000, -5000, 5000, Grav2_N, flux2_N, Teff2_N, forced_teff2, forced_logg2)
+            
+            
+            if starType1=="DA":
                 R1 = get_MTR(forced_teff1, logg=forced_logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
+            elif starType1=="ELM":
+                R1 = get_MTR(forced_teff1, logg=forced_logg1, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
+            elif starType1=="DBA" or starType1=="DB" or starType1=="DC":
+                R1 = get_MTR_DB(forced_teff1, logg=forced_logg1)
+            else: raise ValueError
             
             
-            if starType2=="ELM":
-                R2 = get_MTR(forced_teff2, logg=forced_logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
-            elif starType2=="DBA"  or starType2=="DB" or starType2=="DC":
-                R2 = get_MTR_DB(forced_teff2, logg=forced_logg2)
-            else:
+            if starType2=="DA":
                 R2 = get_MTR(forced_teff2, logg=forced_logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+            elif starType2=="ELM":
+                R2 = get_MTR(forced_teff2, logg=forced_logg2, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
+            elif starType2=="DBA" or starType2=="DB" or starType2=="DC":
+                R2 = get_MTR_DB(forced_teff2, logg=forced_logg2)
+            else: raise ValueError
             inputScaling= (R1**2/R2**2)
             
             
@@ -4441,7 +4438,6 @@ elif sys_args[1]=="ATM":
     
     #try:
     #    for ll, (fi, arv, arvBounds1, arvBounds2) in enumerate(zip(input_files, share_rv, RV_boundaries1, RV_boundaries2)):
-    #    
     #        fig3 = corner(samples.T[ll*2:ll*2+2].T, labels=["RV1", "RV2"], range=[arvBounds1, arvBounds2], bins=30, smooth=True, quantiles=[0.16, 0.5, 0.84], show_titles=True, labels_args={"fontsize": 40}, title_fmt = '.3f')
     #        fig3.savefig("out/corner/corner_"+str(fi).split("/")[-1]+".png")
     #        del fig3
@@ -4495,12 +4491,9 @@ elif sys_args[1]=="ATM":
     
     
     if IDX_T1>=0 and IDX_logg1 >= 0: 
-        if starType1=="DA":
-            R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
-        elif starType1=="ELM": 
-            R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
-        elif starType1=="DBA"  or starType1=="DB" or starType1=="DC":
-            R1 = get_MTR_DB(forced_teff1, logg=forced_logg1)
+        if starType1=="DA":     R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+        elif starType1=="ELM":  R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
+        elif starType1=="DBA"  or starType1=="DB" or starType1=="DC":   R1 = get_MTR_DB(forced_teff1, logg=forced_logg1)
         
 
         if starType1=="DA" or starType1=="ELM":
@@ -4511,13 +4504,9 @@ elif sys_args[1]=="ATM":
     
     
     if IDX_T2>=0 and IDX_logg2 >= 0: 
-        if starType2=="DA":
-            R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
-        elif starType2=="ELM": 
-            R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
-        elif starType2=="DBA"  or starType2=="DB" or starType2=="DC":
-            R2 = get_MTR_DB(T2_med, logg=logg2_med)
-        
+        if starType2=="DA":    R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+        elif starType2=="ELM": R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
+        elif starType2=="DBA" or starType2=="DB" or starType2=="DC":   R2 = get_MTR_DB(T2_med, logg=logg2_med)
         
         if starType2=="DA" or starType2=="ELM":
             M2 = get_MTR(T2_med, logg=logg2_med, return_M=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
@@ -4628,6 +4617,7 @@ elif sys_args[1]=="ATM":
         if starType1=="DA":      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
         elif starType1=="DBA" or starType1=="DC" or starType1=="DB":   R1 = get_MTR_DB(T1_med, logg=logg1_med)
         elif starType1=="ELM":      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
+        
         if starType2=="DA":      R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
         elif starType2=="DBA" or starType2=="DC" or starType2=="DB":   R2 = get_MTR_DB(T2_med, logg=logg2_med)
         elif starType2=="ELM":      R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
@@ -4693,8 +4683,7 @@ elif sys_args[1]=="ATM":
 if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
     result = open(getcwd+"/out/result.out").readlines()
     allRV1s, allRV2s = [], []
-    allRV1sminus, allRV2sminus =[], []
-    allRV1smax, allRV2smax =[], []
+    allRV1sminus, allRV2sminus, allRV1smax, allRV2smax = [], [], [], []
     HoverHe1_med, HoverHe2_med = 0, 0
     
     
@@ -4862,16 +4851,16 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
         if forced_Scaling==False:    Scaling_med = Scaling_med
         elif forced_Scaling=="WD": 
             if starType1=="DA":      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
+            elif starType1=="ELM":      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0], ELM=True)
             elif starType1=="DBA" or starType1=="DC"  or starType1=="DB":   R1 = get_MTR_DB(T1_med, logg=logg1_med)
-            elif starType1=="ELM":      R1 = get_MTR(T1_med, logg=logg1_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[0])
+            
             if starType2=="DA":      R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+            elif starType2=="ELM":      R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
             elif starType2=="DBA" or starType2=="DC"  or starType2=="DB":   R2 = get_MTR_DB(T2_med, logg=logg2_med)
-            elif starType2=="DA":      R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
-            Scaling_med=(R1**2/R2**2)  #(T1_med/T2_med)**4 * 
+            Scaling_med=(R1**2/R2**2) 
         else: Scaling_med=forced_Scaling
     
-    else:
-        Scaling_med = 1
+    else:  Scaling_med = 1
     
     
     
@@ -4890,8 +4879,6 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
                 else:
                     if tempcnt==0:     Grav1_N, wl_all1_N, flux1_N, Teff1_N, photGrav1_N, photwl_all1_N, photflux1_N, photTeff1_N = return_DAgrids(temperature_star, logg_star)
                     elif tempcnt==1:   Grav2_N, wl_all2_N, flux2_N, Teff2_N, photGrav2_N, photwl_all2_N, photflux2_N, photTeff2_N = return_DAgrids(temperature_star, logg_star)
-                    
-            
 
             elif starType=="DBA":
                 if tempcnt==0:    HoverHestar=HoverHe1_med;    Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N = return_DBAgrids(temperature_star, logg_star, HoverHestar)
@@ -4916,29 +4903,30 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
 
         # if relevant, plot the photometric solution
         if fit_phot_SED:
-            if starType1=="DA" and starType2=="DA" or starType1=="ELM" or starType2=="ELM":
-                if pier_or_antoine=="pier3Dphot_antoine1Dspec":
-                    smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(photGrav1_N, photwl_all1_N, photflux1_N, photTeff1_N, None, photGrav2_N, photwl_all2_N, photflux2_N, photTeff2_N, None, T1_med, logg1_med, None, T2_med, logg2_med, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
-                else:
-                    smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1_med, logg1_med, None, T2_med, logg2_med, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2="DA", R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
-            
-            elif starType1=="DA" and starType2=="DBA":
-                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, HoverHe2_N, T1_med, logg1_med, None, T2_med, logg2_med, HoverHe2_med, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2="DA", R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
-            elif starType1=="DBA" and starType2=="DA":
-                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1_med, logg1_med, HoverHe1_med, T2_med, logg2_med, None, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2=starType2, scaling=Scaling_med, return_indiv_stars=True, extinction_law = ext)
-            elif starType1=="DBA" and starType2=="DBA":
-                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, HoverHe1_N, Grav2_N, wl_all2_N, flux2_N, Teff2_N, HoverHe2_N, T1_med, logg1_med, HoverHe1_med, T2_med, logg2_med, HoverHe2_med, min_wl=theminww, max_wl=themaxww,starType1=starType1, starType2=starType2, scaling=Scaling_med, return_indiv_stars=True, extinction_law = ext)
+            if (starType1=="DA" and starType2=="DA") and pier_or_antoine=="pier3Dphot_antoine1Dspec":
+                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(photGrav1_N, photwl_all1_N, photflux1_N, photTeff1_N, None, photGrav2_N, photwl_all2_N, photflux2_N, photTeff2_N, None, T1_med, logg1_med, None, T2_med, logg2_med, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
+            else:
+                if star1_DA_DB_DC_ELM:
+                    H_over_He_values_star1, HoverHe1_value = None, None
+                elif starType1=="DBA":
+                    H_over_He_values_star1, HoverHe1_value = HoverHe1_N, HoverHe1
                 
-            elif (starType1=="DA" and starType2=="DC") or (starType1=="DC" and starType2=="DA") or (starType1=="DA" and starType2=="DB") or (starType1=="DB" and starType2=="DA") or (starType1=="ELM" and starType2=="ELM"):
-                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, None, Grav2_N, wl_all2_N, flux2_N, Teff2_N, None, T1_med, logg1_med, None, T2_med, logg2_med, None, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
-            
+                if star2_DA_DB_DC_ELM:
+                    H_over_He_values_star2, HoverHe2_value = None, None
+                elif starType2=="DBA":
+                    H_over_He_values_star2, HoverHe2_value = HoverHe2_N, HoverHe2
+                
+                smeared_wl, smeared_flux, smeared_flux1, smeared_flux2 = Fit_phot.fit_phot_SED_double(Grav1_N, wl_all1_N, flux1_N, Teff1_N, H_over_He_values_star1, Grav2_N, wl_all2_N, flux2_N, Teff2_N, H_over_He_values_star2, T1_med, logg1_med, HoverHe1_value, T2_med, logg2_med, HoverHe2_value, min_wl=theminww, max_wl=themaxww, starType1=starType1, starType2=starType2, R1=R1, R2=R2, parallax=parallax_med, red=reddening_Ebv, return_indiv_stars=True, extinction_law = ext)
             
             rchisq_phot, chisq_phot = Fit_phot.process_photometry_in_each_pb(smeared_wl, smeared_flux, sedfilter, sed_wl, sedflux, sedfluxe, filter_dict=filter_dict, plot_solution=True, theminww_plot=theminww+50, themaxww_plot=themaxww+50, specStar1=smeared_flux1, specStar2=smeared_flux2, return_points_for_phot_model=False, need_air_to_vac_conversion=need_air_to_vac)
-
-
-
-
-
+    
+    
+    
+    
+    
+    
+    
+    
     # go and plot the spectra with the fits, don't plot anything with a shared wavelength, unless it's the gaussian/lorentzian fits
     for ii, (in_fi, sh_rv, ref_wl, modha, cut_lim, norm_lim, mask_out_Ha_min, mask_out_Ha_max, aHJD, inp_resolution, sigclipspec) in enumerate(zip(input_files, share_rv, reference_wl, modelHa, cut_Ha_all, normaliseHa_all, mask_out_Ha_min_all, mask_out_Ha_max_all, HJD_values, resolutions, sigma_clip)):
         if ((starType1.startswith("GG") or starType1.startswith("LL") or starType1.startswith("GL")) and sh_rv==-1) or (sh_rv==-1 and not ii in share_rv):
@@ -4958,10 +4946,10 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
             fig, (ax, ax2) = plt.subplots(2)
             
             if (starType1.startswith("D") and starType2.startswith("D")) or (starType1=="ELM" and starType2=="ELM"):
-                if starType1=="DA" or starType1=="DC" or starType1=="DB" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+                if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
                 elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
                 
-                if starType2=="DA" or starType2=="DC" or starType2=="DB" or starType2=="ELM": model_wl2, model_spectrum_star2 = return_model_spectrum_DA(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
+                if star2_DA_DB_DC_ELM: model_wl2, model_spectrum_star2 = return_model_spectrum_Billinear(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
                 elif starType2=="DBA": model_wl2, model_spectrum_star2 = return_model_spectrum_DBA(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, HoverHe2_N, T2_med, logg2_med, HoverHe2_med)
             else:
                 model_wl1 = nplinspace(cut_limits_min, cut_limits_max, int(cut_limits_max-cut_limits_min)*10) #+ ref_wl
@@ -5015,7 +5003,7 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
                     R2 = get_MTR_DB(T2_med, logg=logg2_med)
                     #### This only applies if Camisassa grid is being used
                     #if logg2<7.7529337 or logg2>8.6700679: raise ValueError("logg2=", logg2, "Min/max Bounds of logg for DB scaling is 7.7796246 and 8.6700679. If your logg is close to this, consider restricting p0logg further or turning off WD scaling")
-                elif starType2=="ELM":     R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1])
+                elif starType2=="ELM":     R2 = get_MTR(T2_med, logg=logg2_med, return_R_from_T_logg=True, loaded_Istrate=loaded_Istrate, loaded_CO=loaded_CO, loaded_Althaus=loaded_Althaus, force_CO_MTR=force_CO_MTR[1], ELM=True)
                 Scaling= (R1**2/R2**2)
                 
                 if np.isnan(R1): raise ValueError(T1, logg1)
@@ -5035,15 +5023,15 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
             if starType1=="GG" or starType1=="LL" or starType1=="GL" or starType2=="GG" or starType2=="LL" or starType2=="GL":   interparr += 1
             
             # Smear to the resolution desired
-            kern_array = Gaussian1DKernel(stddev=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])).array
+            kern_array = Gaussian1DKernel(stddev=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])  /  2.3548).array
             kern_array /= kern_array.sum()
-            interparr = convolve1d(interparr, kern_array, mode = 'nearest')
+            interparr = correlate1d(interparr, kern_array, mode = 'nearest')
             
             interparr = interp(normalised_wavelength, model_wl2, interparr)
             
             if continuum_normalisation==False:
-                interparr_plot_star1 = convolve1d(interparr_plot_star1, kern_array, mode = 'nearest')
-                interparr_plot_star2 = convolve1d(interparr_plot_star2, kern_array, mode = 'nearest')
+                interparr_plot_star1 = correlate1d(interparr_plot_star1, kern_array, mode = 'nearest')
+                interparr_plot_star2 = correlate1d(interparr_plot_star2, kern_array, mode = 'nearest')
                 
                 interparr_plot_star1 = interp(normalised_wavelength, model_wl2, interparr_plot_star1)
                 interparr_plot_star2 = interp(normalised_wavelength, model_wl2, interparr_plot_star2)
@@ -5103,9 +5091,8 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
             else: clip_mask=normalised_wavelength!=normalised_wavelength
             
             if continuum_normalisation:
-                #off =  polyfit(normalised_wavelength[desired_range & ~clip_mask], normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask], w=1/normalised_err[desired_range & ~clip_mask], deg=0)[0]
                 w_=1/np.square(normalised_err[desired_range & ~clip_mask])
-                off = np.sum(w_ * (normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask])) / np.sum(w_)
+                off = npsum(w_ * (normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask])) / npsum(w_)
                 interparr+=off
             
             
@@ -5121,7 +5108,7 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
                 except: None
                 
                 if input_vacuum_wl==True: # convert back into vacuum wavelengths for plotting if needed
-                    normalised_wavelength = normalised_wavelength = list_norm_wl_grids[0]
+                    normalised_wavelength = list_norm_wl_grids[0]
                 
                 np.savetxt("out/forPlotting/fit_"+in_fi+"_"+str(ref_wl)+".dat", np.array([normalised_wavelength[desired_range] - ref_wl, interparr[desired_range]]).T)
                 np.savetxt("out/forPlotting/data_for_fit_"+in_fi+"_"+str(ref_wl)+".dat", np.array([normalised_wavelength - ref_wl, normalised_flux]).T)
@@ -5339,10 +5326,10 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
                 normalised_wavelength, normalised_flux, normalised_err = normalised_wavelength[mask_input_spectrum], normalised_flux[mask_input_spectrum], normalised_err[mask_input_spectrum]
             
             
-            if starType1=="DA" or starType1=="DC" or starType1=="DB" or starType1=="ELM": model_wl1, model_spectrum_star1 = return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
+            if star1_DA_DB_DC_ELM: model_wl1, model_spectrum_star1 = return_model_spectrum_Billinear(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, T1_med, logg1_med)
             elif starType1=="DBA": model_wl1, model_spectrum_star1 = return_model_spectrum_DBA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1_med, logg1_med, HoverHe1_med)
             
-            if starType2=="DA" or starType2=="DC" or starType2=="DB" or starType2=="ELM": model_wl2, model_spectrum_star2 = return_model_spectrum_DA(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
+            if star2_DA_DB_DC_ELM: model_wl2, model_spectrum_star2 = return_model_spectrum_Billinear(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, T2_med, logg2_med)
             elif starType2=="DBA": model_wl2, model_spectrum_star2 = return_model_spectrum_DBA(wl_all2_N, ref_wl, cut_limits_min, cut_limits_max, Grav2_N, flux2_N, Teff2_N, HoverHe2_N, T2_med, logg2_med, HoverHe2_med)
                 
             
@@ -5365,29 +5352,14 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
             desired_range = (normalised_wavelength>ref_wl+modelHa_min)  &  (normalised_wavelength<ref_wl+modelHa_max)
             
             
-            if False:
-
-
-                # interpolate the model onto the observation's wavelength grid
-                interparr1 = interp(normalised_wavelength, model_wl1+dlam1, model_spectrum_star1)
-                interparr2 = interp(normalised_wavelength, model_wl2+dlam2, model_spectrum_star2)
-                interparr = Scaling_med*interparr1 + interparr2
+            # interpolate the model onto the observation's wavelength grid
+            interparr = Scaling_med*interp(model_wl2, model_wl1+dlam1, model_spectrum_star1)  +  interp(model_wl2, model_wl2+dlam2, model_spectrum_star2)
                 
-                interparr = convolve(interparr, Gaussian1DKernel(stddev=ref_wl/inp_resolution), boundary = 'extend')
-            
-            
-            else:
-                # interpolate the model onto the observation's wavelength grid
-                f1 = interp(model_wl2, model_wl1+dlam1, model_spectrum_star1)
-                f2 = interp(model_wl2, model_wl2+dlam2, model_spectrum_star2)
-                interparr = Scaling_med*f1 + f2
-                
-                
-                # Smear to the resolution desired
-                resstd=0.5*(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])
-                interparr = convolve(interparr, Gaussian1DKernel(stddev=resstd), boundary = 'extend')
+            # Smear to the resolution desired
+            resstd=(ref_wl/inp_resolution)/(model_wl2[10]-model_wl2[9])  /  2.3548
+            interparr = convolve(interparr, Gaussian1DKernel(stddev=resstd), boundary = 'extend')
                     
-                interparr = interp(normalised_wavelength, model_wl2, interparr)
+            interparr = interp(normalised_wavelength, model_wl2, interparr)
             
             
             
@@ -5426,14 +5398,14 @@ if sys_args[1]=="ATM" or sys_args[1]=="plotOnly":
             
             
             if sigclipspec!=-1:
-                resid = normalised_flux-interparr
+                resid = normalised_flux - interparr
                 resid_in_sig = resid/np.std(np.abs(resid[desired_range]))
                 clip_mask = (np.abs(resid_in_sig)>sigclipspec) & desired_range & ((normalised_wavelength > ref_wl+5) | (normalised_wavelength < ref_wl-5))
             else: clip_mask=normalised_wavelength!=normalised_wavelength
             
             #off =  polyfit(normalised_wavelength[desired_range & ~clip_mask], normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask], w=1/normalised_err[desired_range & ~clip_mask], deg=0)[0]
             w_=1/np.square(normalised_err[desired_range & ~clip_mask])
-            off = np.sum(w_ * (normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask])) / np.sum(w_)
+            off = npsum(w_ * (normalised_flux[desired_range & ~clip_mask] - interparr[desired_range & ~clip_mask])) / npsum(w_)
             interparr+=off
             
 
