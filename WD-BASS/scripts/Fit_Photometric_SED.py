@@ -14,6 +14,27 @@ import astropy.units as u
 from decimal import Decimal, getcontext
 
 
+
+@njit
+def two_unique_values(arr):
+    v0 = arr[0]
+    v1 = -1.0
+    found_second = False
+    
+    for i in range(1, arr.shape[0]):
+        if arr[i] != v0:
+            v1 = arr[i]
+            found_second = True
+            break
+    
+    if not found_second:   return v0, v0  # degenerate case
+    
+    # ensure ordering
+    if v0 < v1:   return v0, v1
+    else:         return v1, v0
+
+
+
 class Fit_phot(object):
 	#def air_wl_to_vacuum_wl(lambda_air):
 	#	""" convert air to vacuum wavelengths"""
@@ -63,57 +84,20 @@ class Fit_phot(object):
 
 
 	@njit
-	def two_unique_values(arr):
-	    v0 = arr[0]
-	    v1 = -1.0
-	    found_second = False
-	    
-	    for i in range(1, arr.shape[0]):
-	        if arr[i] != v0:
-	            v1 = arr[i]
-	            found_second = True
-	            break
-	    
-	    if not found_second:   return v0, v0  # degenerate case
-	    
-	    # ensure ordering
-	    if v0 < v1:   return v0, v1
-	    else:         return v1, v0
-
-	#@njit
 	def return_model_spectrum_DA(wl_all1_N, ref_wl, cut_limits_min, cut_limits_max, Grav1_N, flux1_N, Teff1_N, temperature_star, logg_star):
-		""" return model spectrum to fit photometry with a DA """
+		""" return model spectrum to fit photometry with a DA. note that the wavelength spacing could be slightly different compared to what is used for spectroscopy """
 		
 		# interpolate for a model at the reference wavelength with this mcmc interation	
-		#wl_grid, unique_Ts, unique_Gs = np.unique(wl_all1_N), np.unique(Teff1_N), np.unique(Grav1_N)
 		
 		
 		wl_grid = np.unique(wl_all1_N)
-		T0, T1 = Fit_phot.two_unique_values(Teff1_N)
-		G0, G1 = Fit_phot.two_unique_values(Grav1_N)
+		T0, T1 = two_unique_values(Teff1_N)
+		G0, G1 = two_unique_values(Grav1_N)
 		
-
-
-		#ffffsss1 = flux1_N[(Teff1_N==unique_Ts[0]) & (Grav1_N==unique_Gs[0])]
-		#ffffsss2 = flux1_N[(Teff1_N==unique_Ts[0]) & (Grav1_N==unique_Gs[1])]
-		#ffffsss3 = flux1_N[(Teff1_N==unique_Ts[1]) & (Grav1_N==unique_Gs[0])]
-		#ffffsss4 = flux1_N[(Teff1_N==unique_Ts[1]) & (Grav1_N==unique_Gs[1])]
-		
-		
-		#maskT0 = Teff1_N==unique_Ts[0];    maskT1 = Teff1_N==unique_Ts[1]
-		#maskG0 = Grav1_N==unique_Gs[0];    maskG1 = Grav1_N==unique_Gs[1]
 		maskT0 = Teff1_N==T0;    maskT1 = Teff1_N==T1
 		maskG0 = Grav1_N==G0;    maskG1 = Grav1_N==G1
 		
 		model_spectrum = (flux1_N[maskT0 & maskG0] * (T1 - temperature_star) * (G1 - logg_star) +           flux1_N[maskT1 & maskG0] * (temperature_star - T0) * (G1 - logg_star) +            flux1_N[maskT0 & maskG1] * (T1 - temperature_star) * (logg_star - G0) +            flux1_N[maskT1 & maskG1] * (temperature_star - T0) * (logg_star - G0)           ) / ((T1 - T0) * (G1 - G0))
-		
-		
-		#ffffsss1 = flux1_N[maskT0 & maskG0];   ffffsss2 = flux1_N[maskT0 & maskG1]
-		#ffffsss3 = flux1_N[maskT1 & maskG0];   ffffsss4 = flux1_N[maskT1 & maskG1]
-		#model_spectrum = (ffffsss1 * (unique_Ts[1] - temperature_star) * (unique_Gs[1] - logg_star) +           ffffsss3 * (temperature_star - unique_Ts[0]) * (unique_Gs[1] - logg_star) +            ffffsss2 * (unique_Ts[1] - temperature_star) * (logg_star - unique_Gs[0]) +            ffffsss4 * (temperature_star - unique_Ts[0]) * (logg_star - unique_Gs[0])           ) / ((unique_Ts[1] - unique_Ts[0]) * (unique_Gs[1] - unique_Gs[0]))
-		
-		#plt.plot(wl_grid, model_spectrum,c='r', ls='--');   plt.show()
-		#plt.plot(wl_grid, model_spectrum,c='r'); plt.plot(wl_grid, model_spectrum_starx,c='k'); plt.show()
 		
 		
 		wl_min = wl_grid[0]  # because I did npunique above, the wl_grid is ordered, so the first element is the min and the last element is the max
@@ -264,8 +248,6 @@ class Fit_phot(object):
 		
 		spec *= extinction_value
 		
-		
-		
 		#plt.plot(model_wl, spec,c='r');   plt.plot(model_wl, spectrum_ext,c='g');   plt.show()
 		
 		if return_indiv_stars==False:  return model_wl, spec
@@ -296,7 +278,6 @@ class Fit_phot(object):
 				model_wl1, model_spectrum_star1 = Fit_phot.return_model_spectrum_subdwarf(wl_all1_N, min_wl, max_wl, Grav1_N, flux1_N, Teff1_N, HoverHe1_N, T1, logg1, HoverHe1)
 			
 			
-			
 			if ignore_absolute_flux_phot:
 			    spec = model_spectrum_star1 * extinction_law.extinguish(model_wl1*u.AA, Ebv=red)
 			else:
@@ -308,7 +289,6 @@ class Fit_phot(object):
 			    
 			    spec = factor1 * model_spectrum_star1 *  1E23 * np.pi/D**2 # was in erg/cm^2/s/Hz, putting into Jy
 			    spec *= extinction_law.extinguish(model_wl1*u.AA, Ebv=red)
-			
 			
 			if extraflux!=0:   return model_wl1, spec + np.interp(model_wl1, extraflux[0], extraflux[1])
 			else:   return model_wl1, spec
@@ -362,27 +342,76 @@ class Fit_phot(object):
 	def get_data(url, searchOnline):
 		""" get CDS url to lookup and download photometry """
 		
-		print(url)#;   print(url);   print(url);   print(url)
 		if searchOnline:
 			import urllib.request
+			print(url)#;   print(url);   print(url);   print(url)
 			if not "photSED.vot" in os.listdir(os.getcwd()+"/out"):    urllib.request.urlretrieve(url, "out/photSED.vot")
-		from astropy.io.votable import parse
-		votab = parse("out/photSED.vot")
+		
+		if "photometry.dat" in os.listdir(os.getcwd()):
+		    import pandas as pd
+		    df = pd.read_csv("photometry.dat",  sep=r"\s+",  skiprows=2,  names=["flag", "system", "passband", "magnitude", "uncert", "type", "dist", "catalogue"], index_col=False)
+            
+            
+		    sedfilter_list, sedflux_list, sedflux_err_list, sed_wl_list, sedmag_list, sedmag_err_list, sedcat_list = [], [], [], [], [], [], []
+		    for i, j, AB_mag, AB_mag_err, _dist, cat in zip(df["system"], df["passband"], df["magnitude"], df["uncert"], df["dist"], df["catalogue"]):
+		        if _dist>5: continue
+		        name = i + ":" + j
+		        if name =="Gaia:G": name = "GAIA/GAIA3:G"
+		        elif name =="Gaia:GRP": name = "GAIA/GAIA3:Grp"
+		        elif name=="Gaia:GBP": name = "GAIA/GAIA3:Gbp"
+		        elif name=="PS1:g": name ="PAN-STARRS/PS1:g"
+		        elif name=="PS1:r": name ="PAN-STARRS/PS1:r"
+		        elif name=="PS1:i": name ="PAN-STARRS/PS1:i"
+		        elif name=="PS1:z": name ="PAN-STARRS/PS1:z"
+		        elif name=="PS1:y": name ="PAN-STARRS/PS1:y"
+		        elif name=="2MASS:K": name ="2MASS:Ks"
+		        sedfilter_list.append(name)
+                
+                
+		        sed_wl_list.append("fill")
+		        sedmag_list.append(AB_mag)
+		        sedmag_err_list.append(AB_mag_err)
+		        sedcat_list.append(cat)
+                
+		    sed_wl = np.asarray(sed_wl_list)
+		    sedfilter = np.asarray(sedfilter_list)
+		    catalogue = np.asarray(sedcat_list)
+		    sedmag_list = np.asarray(sedmag_list)
+		    sedmag_err_list = np.asarray(sedmag_err_list)
+		    
+		    sed_wl = sed_wl[~(np.isnan(sedmag_err_list) | np.isinf(sedmag_err_list)  | (sedmag_err_list<0))]
+		    sedfilter = sedfilter[~(np.isnan(sedmag_err_list) | np.isinf(sedmag_err_list)  | (sedmag_err_list<0))]
+		    catalogue = catalogue[~(np.isnan(sedmag_err_list) | np.isinf(sedmag_err_list)  | (sedmag_err_list<0))]
+		    sedmag_list = sedmag_list[~(np.isnan(sedmag_err_list) | np.isinf(sedmag_err_list)  | (sedmag_err_list<0))]
+		    sedmag_err_list = sedmag_err_list[~(np.isnan(sedmag_err_list) | np.isinf(sedmag_err_list)  | (sedmag_err_list<0))]
+		    
+		    
+		    sedflux=10**(23-(sedmag_list+48.594)/2.5)  #  erg/cm2/s/Hz
+		    sedfluxe=np.sqrt(  ((-(0.9210340371976184*10**((sedmag_list+243/5)*-0.4+23)))*sedmag_err_list)**2   )
+                
+		    
+		    
+		    
+		    
+		    
+		else:
+		    from astropy.io.votable import parse
+		    votab = parse("out/photSED.vot")
 		
 		
-		for table in votab.iter_tables():
-			data = table.array
-			#print(data)
-			catalogue=(data["_tabname"])
-			ra=(data["_RAJ2000"])
-			dec=(data["_DEJ2000"])
-			sedfreq=data["sed_freq"]
-			sedflux=data["sed_flux"]
-			sedfluxe=data["sed_eflux"]
-			sedfilter=data["sed_filter"]
+		    for table in votab.iter_tables():
+			    data = table.array
+			    #print(data)
+			    catalogue=(data["_tabname"])
+			    ra=(data["_RAJ2000"])
+			    dec=(data["_DEJ2000"])
+			    sedfreq=data["sed_freq"]
+			    sedflux=data["sed_flux"]
+			    sedfluxe=data["sed_eflux"]
+			    sedfilter=data["sed_filter"]
 			
 		
-		sed_wl = 299792458/sedfreq  # c/f to get wl
+		    sed_wl = 299792458/sedfreq  # c/f to get wl
 		
 		#plt.scatter(sed_wl, sedflux, c='r');  plt.show();  plt.clf()
 		
@@ -417,7 +446,7 @@ class Fit_phot(object):
 	
 	
 	
-	def process_photometry_in_each_pb(model_wl, model_flux, filters, sed_wl, sedflux, sedfluxe, filter_dict, plot_solution=False, theminww_plot=1000, themaxww_plot=10000, specStar1=None, specStar2=None, single_or_double="double", return_points_for_phot_model=False, ignore_absolute_flux_phot=False, need_air_to_vac_conversion=False):
+	def process_photometry_in_each_pb(model_wl, model_flux, filters, sed_wl, sedflux, sedfluxe, filter_dict, plot_solution=False, theminww_plot=1000, themaxww_plot=10000, specStar1=None, specStar2=None, single_or_double="double", return_points_for_phot_model=False, ignore_absolute_flux_phot=False, need_air_to_vac_conversion=False, silence_print=False):
 		""" integrate the model spectrum in each passband and compute chisq compared with the observed data """
 		
 		#### integrate the model over the transmission filter. If I find photometry from a space based satellite, convert air to vacuum wavelengths.		
@@ -502,13 +531,15 @@ class Fit_phot(object):
 		
 		chisq=-0.5*np.sum(np.square((list_flux_bpass - list_flux_sed)   /    list_fluxe))
 		
+		
 		if np.isnan(chisq):
 			for z,zz,zzz in zip(filters,list_flux_sed, list_fluxe):
-				print(z,zz, zzz)
+				if not silence_print:
+				    print(z,zz, zzz)
 			raise ValueError("Issue with chisq calculation for photometric SED fitting. Likely that one of the errors are nans/0. I have printed all filters with the flux and fluxerr above.")
 		
 		
-		plot_fancy=False #True
+		plot_fancy=False
 		if plot_solution==True and plot_fancy==False:
 			import matplotlib.pyplot as plt
 			plt.clf()
@@ -531,6 +562,7 @@ class Fit_phot(object):
 			#plt.show()
 			plt.clf();   plt.close()
 		elif plot_solution==True and plot_fancy==True:
+			import matplotlib.pyplot as plt
 			np.savetxt("out/Fitted_Photometry.dat", np.array([list_wl_bpass, list_flux_bpass]).T)
 			matplotlib.rcParams['text.usetex'] = True
 			matplotlib.rcParams['mathtext.fontset'] = 'stix'
@@ -583,8 +615,8 @@ class Fit_phot(object):
 			ax2val=np.amax(np.abs(100*(list_flux_bpass-list_flux_sed)/list_flux_sed))
 			from matplotlib.ticker import MaxNLocator
 			ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
-			ax2.set_ylim(np.round(-1.2*ax2val,0), np.round(1.2*ax2val,))
-			ax2.set_yticks([-2,0,2])
+			#ax2.set_ylim(np.round(-1.2*ax2val,0), np.round(1.2*ax2val,))
+			#ax2.set_yticks([-2,0,2])
 			
 			
 			

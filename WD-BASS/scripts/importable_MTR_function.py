@@ -426,28 +426,28 @@ def get_MTR(T, M=None, R=None, logg=None, compute_logg=False, return_R=False, re
 
 		all_tempsCO, all_loggCO, all_massCO, all_radiusCO = load(install_path + "/saved_MTR/table_valuesCO.npy")
 		
-		Teff_options = np.unique(all_tempsCO)
-		
-		nearest_T1, nearest_T2 = find_neighbours(T, Teff_options)
+		nearest_T1, nearest_T2 = find_neighbours(T, np.unique(all_tempsCO))
 		
 		try:
 		    mask=(all_tempsCO>=nearest_T1) & (all_tempsCO<=nearest_T2) & (all_loggCO<=logg+0.3) & (all_loggCO>=logg-0.3)
 		    radius_CO = float(griddata(np.array([all_tempsCO[mask],all_loggCO[mask]]).T,all_radiusCO[mask],np.array([T, logg]).T, method='linear')[0])
 		except:
 		    mask=(all_tempsCO>=nearest_T1) & (all_tempsCO<=nearest_T2) & (all_loggCO<=logg+0.75) & (all_loggCO>=logg-0.75)
-		    radius_CO = float(griddata(np.array([all_tempsCO[mask],all_loggCO[mask]]).T,all_radiusCO[mask],np.array([T, logg]).T, method='linear')[0])
+		    try:
+		        radius_CO = float(griddata(np.array([all_tempsCO[mask],all_loggCO[mask]]).T,all_radiusCO[mask],np.array([T, logg]).T, method='linear')[0])
+		    except: raise ValueError(T, logg, np.amin(all_tempsCO[mask]), np.amax(all_tempsCO[mask]), np.amin(all_loggCO[mask]), np.amax(all_loggCO[mask]))
 		
 	
 	
 	
-		G=6.67430E-11;    one_solM = 1.98847E30;    one_solR = 6.957E8
+		one_solR = 6.957E8
 
 		if logg!=None:
 			mass_He = float(griddata(np.array([all_tempsHe,all_loggHe]).T,all_massHe,np.array([T, logg]).T, method='linear')[0])
 			mass_CO = float(griddata(np.array([all_tempsCO,all_loggCO]).T,all_massCO,np.array([T, logg]).T, method='linear')[0])
 		if compute_logg:
-			g_He=np.log10(   1000*G*mass_He*one_solM*1000/(radius_He*one_solR*100)**2 )
-			g_CO=np.log10(   1000*G*mass_CO*one_solM*1000/(radius_CO*one_solR*100)**2 )
+			g_He=np.log10(   1000*6.67430E-11*mass_He*1.98847E30*1000/(radius_He*one_solR*100)**2 )
+			g_CO=np.log10(   1000*6.67430E-11*mass_CO*1.98847E30*1000/(radius_CO*one_solR*100)**2 )
 			return mass_He, mass_CO, g_He, g_CO
 		else:
 			return mass_He, mass_CO
@@ -833,7 +833,10 @@ if False:
 
 
 
-
+#medmass1=np.asarray(get_MTR(8450, logg=7.65, return_M=True, Althaus_or_Istrate="Istrate", loaded_Istrate=[], loaded_CO=[], loaded_Althaus=[]))
+#print(medmass1)
+#medmass1=np.asarray(get_MTR(8450, logg=7.3, return_M=True, Althaus_or_Istrate="Istrate", loaded_Istrate=[], loaded_CO=[], loaded_Althaus=[]))
+#print(medmass1)
 
 if False:
 
